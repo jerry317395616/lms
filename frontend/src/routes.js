@@ -14,24 +14,22 @@ export const routes = [
 		path: '/courses',
 		name: 'Courses',
 		component: () => import('@/pages/Courses/Courses.vue'),
-		// Both children are static segments, so vue-router scores them above
-		// the sibling '/courses/:courseName' and they win. The trade: a course
-		// whose docname is literally `new` or `import` becomes unreachable.
-		// Accepted and documented in the design — it is the same trade the app
-		// already makes for '/batches/details/:batchName'. Deliberately not
-		// guarded.
+		// A static segment, so vue-router scores it above the sibling
+		// '/courses/:courseName' and it wins. The trade: a course whose
+		// docname is literally `import` becomes unreachable, as '/courses/new'
+		// below does for one named `new`.
 		children: [
-			{
-				path: 'new',
-				name: 'NewCourse',
-				component: () => import('@/pages/Forms/NewCourseForm.vue'),
-			},
 			{
 				path: 'import',
 				name: 'CourseImport',
 				component: () => import('@/pages/Forms/CourseImportForm.vue'),
 			},
 		],
+	},
+	{
+		path: '/courses/new',
+		name: 'NewCourse',
+		component: () => import('@/pages/Courses/NewCoursePage.vue'),
 	},
 	{
 		path: '/courses/:courseName',
@@ -65,6 +63,7 @@ export const routes = [
 		name: 'CourseCertification',
 		component: () => import('@/pages/Courses/CourseCertification.vue'),
 		props: true,
+		meta: { requiresLogin: true },
 	},
 	{
 		path: '/courses/:courseName/learn/:chapterName',
@@ -76,13 +75,11 @@ export const routes = [
 		path: '/batches',
 		name: 'Batches',
 		component: () => import('@/pages/Batches/Batches.vue'),
-		children: [
-			{
-				path: 'new',
-				name: 'NewBatch',
-				component: () => import('@/pages/Forms/NewBatchForm.vue'),
-			},
-		],
+	},
+	{
+		path: '/batches/new',
+		name: 'NewBatch',
+		component: () => import('@/pages/Batches/NewBatchPage.vue'),
 	},
 	{
 		path: '/batches/details/:batchName',
@@ -147,6 +144,7 @@ export const routes = [
 		name: 'Billing',
 		component: () => import('@/pages/Billing.vue'),
 		props: true,
+		meta: { requiresLogin: true },
 	},
 	{
 		path: '/statistics',
@@ -221,6 +219,7 @@ export const routes = [
 		path: '/certified-participants',
 		name: 'CertifiedParticipants',
 		component: () => import('@/pages/CertifiedParticipants.vue'),
+		meta: { requiresLogin: true },
 	},
 	{
 		path: '/quizzes',
@@ -258,6 +257,7 @@ export const routes = [
 		name: 'QuizPage',
 		component: () => import('@/pages/QuizPage.vue'),
 		props: true,
+		meta: { requiresLogin: true },
 	},
 	{
 		path: '/quiz-submission/:submission',
@@ -289,6 +289,7 @@ export const routes = [
 		path: '/programs',
 		name: 'Programs',
 		component: () => import('@/pages/Programs/Programs.vue'),
+		meta: { requiresLogin: true },
 		children: [
 			{
 				// `/edit` is mandatory, not stylistic. A bare `:programName` child
@@ -324,6 +325,7 @@ export const routes = [
 		path: '/assignments',
 		name: 'Assignments',
 		component: () => import('@/pages/Assignments.vue'),
+		meta: { requiresLogin: true },
 		children: [
 			{
 				// An assignment has no docname until it is written, so the
@@ -348,6 +350,7 @@ export const routes = [
 		path: '/assignments/submissions',
 		name: 'AssignmentSubmissions',
 		component: () => import('@/pages/AssignmentSubmissions.vue'),
+		meta: { requiresLogin: true },
 	},
 	{
 		// Keeps :assignmentID because :submissionName is `new` on a first
@@ -356,6 +359,7 @@ export const routes = [
 		name: 'AssignmentSubmission',
 		component: () => import('@/pages/AssignmentSubmission.vue'),
 		props: true,
+		meta: { requiresLogin: true },
 	},
 	{
 		path: '/assignment-submissions',
@@ -381,15 +385,20 @@ export const routes = [
 		}),
 	},
 	{
+		path: '/setup',
+		name: 'Setup',
+		component: () => import('@/pages/Setup.vue'),
+	},
+	{
 		path: '/persona',
-		name: 'PersonaForm',
-		component: () => import('@/pages/Forms/PersonaForm.vue'),
+		redirect: { name: 'Setup' },
 	},
 	{
 		path: '/programming-exercises',
 		name: 'ProgrammingExercises',
 		component: () =>
 			import('@/pages/ProgrammingExercises/ProgrammingExercises.vue'),
+		meta: { requiresLogin: true },
 	},
 	{
 		// A page rather than a child of the list: the form is not drawn over
@@ -397,6 +406,7 @@ export const routes = [
 		path: '/programming-exercises/new',
 		name: 'NewProgrammingExercise',
 		component: () => import('@/pages/Forms/ProgrammingExerciseForm.vue'),
+		meta: { requiresLogin: true },
 	},
 	{
 		// See the assignment form above: an exercise is named from its title
@@ -405,6 +415,7 @@ export const routes = [
 		name: 'ProgrammingExerciseForm',
 		component: () => import('@/pages/Forms/ProgrammingExerciseForm.vue'),
 		props: true,
+		meta: { requiresLogin: true },
 	},
 	{
 		path: '/programming-exercises/submissions',
@@ -414,6 +425,7 @@ export const routes = [
 				'@/pages/ProgrammingExercises/ProgrammingExerciseSubmissions.vue'
 			),
 		props: true,
+		meta: { requiresLogin: true },
 	},
 	{
 		// Outside the plural namespace for the same reason its assignment
@@ -425,6 +437,7 @@ export const routes = [
 				'@/pages/ProgrammingExercises/ProgrammingExerciseSubmission.vue'
 			),
 		props: true,
+		meta: { requiresLogin: true },
 	},
 	{
 		path: '/programming-exercises/:exerciseID/submission/:submissionID',

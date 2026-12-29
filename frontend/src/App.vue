@@ -1,23 +1,34 @@
 <template>
-	<FrappeUIProvider>
-		<Layout class="isolate text-p-base">
-			<router-view :route="background" />
-		</Layout>
-		<router-view v-if="background" />
-		<NotificationPanel />
-		<ContinueCoursePanel
-			v-if="canHaveDraft"
-			:user="userResource.data.name"
-			:besideHelp="helpPanelOpen"
-		/>
-		<InstallPrompt v-if="isMobile && !settings.data?.disable_pwa" />
-		<Dialogs />
-	</FrappeUIProvider>
+	<!-- Reka stamps dir="ltr" on tabs, radio groups and menus unless told. -->
+	<ConfigProvider :dir="textDirection()">
+		<FrappeUIProvider>
+			<Layout class="isolate text-p-base">
+				<router-view :route="background" />
+			</Layout>
+			<router-view v-if="background" />
+			<NotificationPanel />
+			<MakeItMinePanel
+				v-if="canHaveDraft"
+				v-model:shown="makeItMineShown"
+				:user="userResource.data.name"
+				:onExample="onExample && !hasOwnCourse"
+				:onBatch="onExampleBatch"
+				:canConnectAi="canConnectAi"
+			/>
+			<ContinueCoursePanel
+				v-if="canHaveDraft && !makeItMineShown"
+				:user="userResource.data.name"
+				:besideHelp="helpPanelOpen"
+			/>
+			<InstallPrompt v-if="isMobile && !settings.data?.disable_pwa" />
+		</FrappeUIProvider>
+	</ConfigProvider>
 </template>
 <script setup>
 import { FrappeUIProvider } from 'frappe-ui'
-import { Dialogs } from '@/utils/dialogs'
-import { computed } from 'vue'
+import { ConfigProvider } from 'reka-ui'
+import { textDirection } from '@/utils/textDirection'
+import { computed, ref } from 'vue'
 import { useScreenSize } from './utils/composables'
 import { useSettings } from '@/stores/settings'
 import { useRoute, useRouter } from 'vue-router'
@@ -29,8 +40,9 @@ import NoSidebarLayout from './components/Layouts/pages/desktop/NoSidebarLayout.
 import InstallPrompt from './components/InstallPrompt.vue'
 import NotificationPanel from '@/components/Notifications/NotificationPanel.vue'
 import ContinueCoursePanel from '@/components/ContinueCoursePanel.vue'
-import { showHelpModal } from '@framework/ui/components/Onboarding/index'
-import { seesOnboarding } from '@/utils/onboarding'
+import MakeItMinePanel from '@/components/MakeItMinePanel.vue'
+import { useExamples } from '@/composables/useExamples'
+import { helpOpen } from '@/utils/help'
 import { usersStore } from '@/stores/user'
 
 const { isMobile } = useScreenSize()
@@ -42,18 +54,25 @@ const { userResource } = usersStore()
 // who can author a course get it, so a student never pays for the call.
 const canHaveDraft = computed(() => {
 	const user = userResource.data
-	return Boolean(user?.name && (user.is_instructor || user.is_moderator))
+	return Boolean(user?.name && user.can_create_course)
 })
 
-// The Getting started help panel is the sidebar's: it opens for the users who
-// see onboarding, and is gone with the sidebar on the layouts without one even
-// though its open flag outlives the sidebar.
+// Connecting an AI provider is for the people who run Learning; lms.lms.ai.api.connect_ai checks the same.
+const canConnectAi = computed(() => {
+	const user = userResource.data
+	return Boolean(user?.can_manage_learning)
+})
+
+// The example course and batch offer to become the admin's own, in ContinueCoursePanel's corner.
+const { onExample, onExampleBatch, hasOwnCourse } = useExamples(
+	() => canHaveDraft.value
+)
+const makeItMineShown = ref(false)
+
+// The Help panel is the sidebar's, and is gone with the sidebar on the layouts
+// without one even though its open flag outlives the sidebar.
 const helpPanelOpen = computed(
-	() =>
-		!isMobile.value &&
-		!noSidebar.value &&
-		seesOnboarding(userResource.data) &&
-		showHelpModal.value
+	() => !isMobile.value && !noSidebar.value && helpOpen.value
 )
 
 // Settings is mounted with the sidebar at app start, so its teleport anchor is
@@ -115,7 +134,7 @@ const layoutRoute = computed(() => background.value ?? route)
 const noSidebar = computed(
 	() =>
 		Boolean(layoutRoute.value.query.fromLesson) ||
-		layoutRoute.value.path === '/persona'
+		layoutRoute.value.path === '/setup'
 )
 
 const Layout = computed(() => {

@@ -2,7 +2,25 @@
 	<PageHeader
 		v-if="!fromLesson && !preview && !embedded"
 		:breadcrumbs="breadcrumbs"
-	/>
+	>
+		<template #actions>
+			<AssessmentAuthors
+				doctype="LMS Programming Exercise"
+				:name="exerciseID"
+			/>
+		</template>
+	</PageHeader>
+	<div
+		v-if="RUNS_PAUSED"
+		data-testid="runs-paused"
+		class="p-3 text-sm bg-surface-amber-1 text-ink-gray-8"
+	>
+		{{
+			__(
+				'Programming exercises are read-only for now. Code cannot be run or submitted.'
+			)
+		}}
+	</div>
 	<div
 		v-if="falconError"
 		class="flex items-center justify-between p-3 text-sm bg-surface-amber-1 text-ink-amber-2"
@@ -10,7 +28,10 @@
 		<span>
 			{{ falconError }}
 		</span>
-		<Button v-if="user.data?.is_moderator" @click="openSettings('general')">
+		<Button
+			v-if="user.data?.can_manage_learning"
+			@click="openSettings('general')"
+		>
 			<template #prefix>
 				<span class="lucide-settings size-4" />
 			</template>
@@ -31,6 +52,7 @@
 				:duration="duration"
 				:running="running"
 				:canRun="canRun"
+				:readOnly="RUNS_PAUSED"
 				:saved="saved"
 				:submissionStatus="submissionDoc?.status"
 				@run="submitCode"
@@ -41,7 +63,7 @@
 						:modelValue="code"
 						@update:modelValue="editCode"
 						:language="editorLanguage"
-						:readonly="running"
+						:readonly="running || !ownsSubmission || RUNS_PAUSED"
 						:label="__('Your Code')"
 					/>
 				</template>
@@ -50,17 +72,12 @@
 	</div>
 </template>
 <script setup lang="ts">
-import {
-	Button,
-	call,
-	createDocumentResource,
-	toast,
-	usePageMeta,
-	type FrappeResourceError,
-} from 'frappe-ui'
-import { computed, inject, onMounted, ref, shallowRef, watch } from 'vue'
+import { Button, dialog, toast, usePageMeta } from 'frappe-ui'
+import { computed, inject, onMounted, ref, watch } from 'vue'
+import { useFrappe, type FrappeError } from '@/data'
 import { useDebounceFn } from '@vueuse/core'
 import PageHeader from '@/components/Layouts/pages/PageHeader.vue'
+import AssessmentAuthors from '@/components/Assessment/AssessmentAuthors.vue'
 import ExerciseCodeEditor from '@/components/ProgrammingExercises/ExerciseCodeEditor.vue'
 import ExerciseWorkspace from '@/components/ProgrammingExercises/ExerciseWorkspace.vue'
 import ExerciseWorkspaceSkeleton from '@/components/ProgrammingExercises/ExerciseWorkspaceSkeleton.vue'
@@ -71,6 +88,8 @@ import router from '@/router'
 import { openSettings } from '@/utils'
 import { useSettings } from '@/stores/settings'
 import { getLmsRoute } from '@/utils/basePath'
+import { redirectToLogin } from '@/utils/login'
+import { markLessonProgress } from '@/utils/markLessonProgress'
 import { provideStudentView } from '@/composables/useStudentView'
 import type { UserResource } from '@/composables/useStudentView'
 import { useExerciseDraft } from '@/composables/useExerciseDraft'
@@ -83,6 +102,7 @@ import {
 	useKeyboardShortcuts,
 } from '@/composables/useKeyboardShortcuts'
 import {
+	RUNS_PAUSED,
 	boilerplateFor,
 	collectOutputs,
 	draftWriter,
@@ -97,8 +117,6 @@ import type {
 	StoredTestCase,
 } from '@/pages/ProgrammingExercises/exerciseRunFlow'
 import type { ExerciseLanguage } from '@/types'
-// @ts-expect-error utils/dialogs.js has no type declarations yet
-import { createDialog } from '@/utils/dialogs'
 
 type Exercise = {
 	name: string
@@ -167,6 +185,7 @@ onMounted(() => {
 	checkIfInLesson()
 	fetchSubmission()
 	loadExercise()
+	if (RUNS_PAUSED) return
 	// falconError was declared, rendered and used to gate Run, but nothing ever
 	// assigned it: a runtime that failed to load said nothing at all, and the
 	// author found out twenty seconds later as "Execution timed out".
@@ -199,8 +218,8 @@ watch(
 		results.value = []
 		consoleLines.value = []
 		duration.value = null
-		submission.value = name === 'new' ? null : submissionFor(name)
-		submission.value?.reload()
+		submissionDoc.value = null
+		fetchSubmission()
 	}
 )
 
@@ -210,10 +229,9 @@ const rootClass = computed<string>(() => {
 	return 'h-[calc(100vh_-_3rem)]'
 })
 
-const fetchSubmission = (name: string = '') => {
-	if (name) submission.value = submissionFor(name)
-	return submission.value?.reload()
-}
+const SUBMISSION_API =
+	'lms.lms.doctype.lms_programming_exercise_submission.lms_programming_exercise_submission'
+const { call } = useFrappe()
 
 // Not createDocumentResource: a learner must never receive a hidden case's
 // expected output, and only this endpoint withholds it.
@@ -221,9 +239,10 @@ const loadExercise = async () => {
 	const requested = props.exerciseID
 	exerciseLoading.value = true
 	try {
-		const data: Exercise = await call('lms.lms.api.get_programming_exercise', {
-			exercise: requested,
-		})
+		const { message: data } = await call.get<{ message: Exercise }>(
+			`${SUBMISSION_API}.get_exercise`,
+			{ exercise: requested }
+		)
 		// The page can be pointed at another exercise without remounting, so a
 		// late reply for the one the learner has left must not land.
 		if (requested !== props.exerciseID) return
@@ -254,19 +273,11 @@ const loading = computed<boolean>(
 	() => exerciseLoading.value || submissionPending.value
 )
 
-const submissionFor = (name: string) =>
-	createDocumentResource({
-		doctype: 'LMS Programming Exercise Submission',
-		name,
-		auto: false,
-		onError: onSubmissionError,
-	})
-
-const onSubmissionError = (error: FrappeResourceError) => {
+const onSubmissionError = (error: FrappeError) => {
 	submissionPending.value = false
 	if (error.messages?.[0]?.includes('not found')) {
 		submissionID.value = 'new'
-		submission.value = null
+		submissionDoc.value = null
 		if (props.embedded) return
 		router.push({
 			name: 'ProgrammingExerciseSubmission',
@@ -277,17 +288,28 @@ const onSubmissionError = (error: FrappeResourceError) => {
 	}
 }
 
-// frappe-ui caches document resources per name, so every block holding 'new'
-// would share one. A resource exists only for a real name.
-const submission = shallowRef(
-	props.submissionID === 'new' ? null : submissionFor(props.submissionID)
-)
-const submissionDoc = computed(() => submission.value?.doc ?? null)
+// Read by hand, not as a cached read: a save awaits the stored result to compare
+// it with the run, and a reply for a name the page has left must not land.
+const submissionDoc = ref<Record<string, any> | null>(null)
+const fetchSubmission = async (): Promise<void> => {
+	const name = submissionID.value
+	if (name === 'new') return
+	try {
+		const { message } = await call.get(`${SUBMISSION_API}.get_submission`, {
+			name,
+		})
+		if (name === submissionID.value) submissionDoc.value = message
+	} catch (error) {
+		if (name === submissionID.value) onSubmissionError(error as FrappeError)
+	}
+}
 
 // Viewing someone else's submission neither reads nor writes this viewer's draft.
 const ownsSubmission = computed<boolean>(
 	() =>
-		submissionID.value == 'new' || user.data?.name == submissionDoc.value?.owner
+		submissionID.value == 'new' ||
+		(Boolean(user.data?.username) &&
+			user.data?.username === submissionDoc.value?.username)
 )
 
 const boilerplate = computed<string>(() =>
@@ -371,18 +393,17 @@ const writeDraft = useDebounceFn(
 const checkIfUserIsPermitted = (doc: any = null) => {
 	if (props.embedded) return
 	if (!user.data) {
-		const redirectPath = getLmsRoute(
-			`programming-exercise-submission/${props.exerciseID}/${props.submissionID}`
+		redirectToLogin(
+			getLmsRoute(
+				`programming-exercise-submission/${props.exerciseID}/${props.submissionID}`
+			)
 		)
-		window.location.href = `/login?redirect-to=${redirectPath}`
 	}
 
 	if (!doc) return
 	if (
-		doc.owner != user.data?.name &&
-		!user.data?.is_instructor &&
-		!user.data?.is_moderator &&
-		!user.data?.is_evaluator
+		doc.username !== user.data?.username &&
+		!user.data?.can_review_assessments
 	) {
 		router.push({
 			name: 'Courses',
@@ -432,7 +453,7 @@ const loadFalcon = async (): Promise<void> => {
 	// The settings resource is auto-fetched and has not necessarily landed by
 	// the time this page mounts. Reading livecode_url too early falls back to
 	// the public default and loads a runtime the site did not ask for.
-	if (!settings.data) await settings.promise
+	if (!settings.data) await settings.whenLoaded()
 	// An unset livecode_url leaves the default in place rather than building
 	// `undefined/static/livecode.js`.
 	if (settings.data?.livecode_url) {
@@ -442,7 +463,12 @@ const loadFalcon = async (): Promise<void> => {
 }
 
 const canRun = computed<boolean>(
-	() => falconReady.value && !falconError.value && ownsSubmission.value
+	() =>
+		!RUNS_PAUSED &&
+		Boolean(exercise.value) &&
+		falconReady.value &&
+		!falconError.value &&
+		ownsSubmission.value
 )
 
 const submitCode = async () => {
@@ -457,6 +483,7 @@ const submitCode = async () => {
 }
 
 const runCode = async () => {
+	if (RUNS_PAUSED) return
 	// The endpoint wants one output per case in idx order, so the run and the
 	// merge below both walk this one ordered list.
 	const cases: ExerciseTestCase[] = orderCasesForRun(
@@ -482,10 +509,10 @@ const runCode = async () => {
 	// must never hold a hidden case's answer to compare against.
 	let scored: ScoredCase[]
 	try {
-		scored = await call('lms.lms.api.evaluate_programming_exercise', {
-			exercise: props.exerciseID,
-			outputs,
-		})
+		;({ message: scored } = await call.post<{ message: ScoredCase[] }>(
+			`${SUBMISSION_API}.score_outputs`,
+			{ exercise: props.exerciseID, outputs }
+		))
 	} catch (failure: unknown) {
 		consoleLines.value.push({ text: messageOf(failure), stream: 'stderr' })
 		toast.error(__('The run could not be scored. Please try again.'))
@@ -505,7 +532,7 @@ const resetCode = () => {
 		applyReset()
 		return
 	}
-	createDialog({
+	dialog.confirm({
 		title: __('Start again?'),
 		message: __(
 			'This replaces what is in the editor with the starting code. Your run results are cleared too.'
@@ -553,16 +580,19 @@ useKeyboardShortcuts({
 const createSubmission = async () => {
 	// Guarded here, not on the button, because Mod+Enter reaches it too. A
 	// preview would otherwise write a real submission under the author's name.
-	if (props.preview) return
+	if (props.preview || RUNS_PAUSED) return
 	if (!results.value.length) return
+	// markLessonProgress reads the URL, which may be another lesson by the time
+	// the save lands.
+	const lessonPath = window.location.pathname
 	// Sent whole: the server runs the code the run here used and scores it itself
 	// rather than taking these results on trust, then strips the boilerplate to store.
-	return call<string>('lms.lms.api.create_programming_exercise_submission', {
-		exercise: props.exerciseID,
-		submission: submissionID.value,
-		code: code.value,
-	})
-		.then(async (name) => {
+	return call
+		.post<{ message: string }>(`${SUBMISSION_API}.submit_exercise`, {
+			exercise: props.exerciseID,
+			code: code.value,
+		})
+		.then(async ({ message: name }) => {
 			clearDraft()
 			const created = submissionID.value == 'new'
 			submissionID.value = name
@@ -573,7 +603,9 @@ const createSubmission = async () => {
 				})
 			}
 			const ran = results.value
-			await fetchSubmission(name)
+			await fetchSubmission()
+			if (props.embedded && window.location.pathname === lessonPath)
+				markLessonProgress()
 			if (showSavedResults(ran)) {
 				toast.warning(
 					__(

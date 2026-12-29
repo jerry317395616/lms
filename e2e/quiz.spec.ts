@@ -141,14 +141,9 @@ test.describe("Quiz", () => {
 
 			await expect(page.getByText(quizTitle).first()).toBeVisible();
 
-			// The start screen's stats grid pairs each <dt> label with its <dd>.
-			const stat = (label: string) =>
-				page
-					.locator("dl > div")
-					.filter({ has: page.getByText(label, { exact: true }) })
-					.locator("dd");
-			await expect(stat("Questions")).toHaveText("1");
-			await expect(stat("Pass mark")).toHaveText("60%");
+			// The start screen lists what taking it involves as a row of facts.
+			await expect(page.getByText("1 question", { exact: true })).toBeVisible();
+			await expect(page.getByText("Pass mark 60%", { exact: true })).toBeVisible();
 		});
 
 		test("starts the quiz and shows the question with answer choices", async ({
@@ -192,11 +187,11 @@ test.describe("Quiz", () => {
 			await button(page, "Submit").click();
 			await submitQuiz;
 
-			// The result leads with a Passed or Failed badge, then the marks.
+			// The result leads with the verdict, and the ring shows the marks.
 			await expect(page.getByTestId("quiz-verdict")).toBeVisible({
 				timeout: 10000,
 			});
-			await expect(page.getByText(/of \d+ marks/)).toBeVisible();
+			await expect(page.getByText(/^of \d+ marks$/)).toBeVisible();
 		});
 
 		// LMS Quiz refuses to delete while a submission links to it
@@ -211,7 +206,9 @@ test.describe("Quiz", () => {
 			// The empty state's description: its title is echoed into a status
 			// region for screen readers, so matching that would find two.
 			await expect(
-				page.getByText("There are no quiz submissions currently.")
+				page.getByText(
+					"Each time a learner takes a quiz, their answers and score show up here."
+				)
 			).toBeVisible();
 		});
 

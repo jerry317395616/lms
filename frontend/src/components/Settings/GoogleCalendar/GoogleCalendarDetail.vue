@@ -37,7 +37,8 @@
 // field the shared schema can express, so this hand-rolls the same shape
 // (manual save, dirty guard, rename) and adds the one thing it can't.
 import { computed, ref, watch } from 'vue'
-import { Button, call, toast } from 'frappe-ui'
+import { Button, toast } from 'frappe-ui'
+import { useFrappe } from '@/data'
 import SettingsFields from '@/components/Layouts/settings/desktop/SettingsFields.vue'
 import SettingsLayout from '@/components/Layouts/settings/desktop/SettingsLayout.vue'
 import { useDirtyGuard } from '@/composables/useDirtyGuard'
@@ -52,6 +53,7 @@ const props = defineProps<{ name: string }>()
 const emit = defineEmits<{ back: []; renamed: [string] }>()
 
 const record = computed(() => props.name ?? null)
+const { call } = useFrappe()
 
 const source = useSettingsSource(
 	{ doctype: 'Google Calendar', record: 'route' },
@@ -83,23 +85,26 @@ const sections: FieldsSection[] = [
 		fields: [
 			{
 				name: 'calendar_name',
-				label: 'Calendar Name',
-				description: 'The name that will appear in Google Calendar',
+				label: __('Calendar Name'),
+				description: __('The name that will appear in Google Calendar'),
 				type: 'text',
 				reqd: true,
 			},
 			{
 				name: 'user',
-				label: 'User',
+				label: __('User'),
 				type: 'link',
 				doctype: 'User',
+				query: 'lms.lms.users.search.search_user_ids',
+				titleOnly: true,
 				reqd: true,
 			},
 			{
 				name: 'push_to_google_calendar',
-				label: 'Push to Google Calendar',
-				description:
-					'Events this app creates only sync to Google Calendar while this is on. Off looks configured and syncs nothing.',
+				label: __('Push to Google Calendar'),
+				description: __(
+					'Events this app creates only sync to Google Calendar while this is on. Off looks configured and syncs nothing.'
+				),
 				type: 'checkbox',
 				default: 1,
 			},
@@ -117,6 +122,7 @@ watch(
 const saving = ref(false)
 
 const save = () => {
+	if (saving.value) return
 	saving.value = true
 	const wasNew = source.isNew
 	source
@@ -141,17 +147,18 @@ const save = () => {
 const authorizing = ref(false)
 
 const authorize = () => {
-	if (source.isNew || !source.name) return
+	if (authorizing.value || source.isNew || !source.name) return
 	authorizing.value = true
-	call(
-		'frappe.integrations.doctype.google_calendar.google_calendar.authorize_access',
-		{
-			g_calendar: source.name,
-			reauthorize: 1,
-		}
-	)
-		.then((result: unknown) => {
-			const url = (result as { url?: string } | undefined)?.url
+	call
+		.post<{ message?: { url?: string } }>(
+			'frappe.integrations.doctype.google_calendar.google_calendar.authorize_access',
+			{
+				g_calendar: source.name,
+				reauthorize: 1,
+			}
+		)
+		.then(({ message }) => {
+			const url = message?.url
 			if (url) openExternal(url)
 			else toast.success(__('Google Calendar authorized'))
 		})

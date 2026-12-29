@@ -10,7 +10,7 @@
 			<span class="lucide-clock size-4" />
 			<span>
 				{{ formatTime(cls.time) }} -
-				{{ dayjs(getClassEnd(cls)).format('HH:mm A') }}
+				{{ dayjs(getClassEnd(cls)).format('h:mm A') }}
 			</span>
 		</div>
 		<div
@@ -18,7 +18,7 @@
 			class="flex items-center gap-x-2 text-ink-gray-9 mt-auto"
 		>
 			<a
-				v-if="user.data?.is_moderator || user.data?.is_evaluator"
+				v-if="cls.can_start"
 				:href="safeUrl(cls.start_url)"
 				v-external
 				class="cursor-pointer inline-flex items-center justify-center gap-2 transition-colors text-ink-gray-8 bg-surface-gray-2 hover:bg-surface-gray-3 active:bg-surface-gray-4 h-7 text-base px-2 rounded-4"
@@ -39,7 +39,7 @@
 		<Tooltip
 			v-else-if="hasClassEnded(cls)"
 			:text="__('This class has ended')"
-			side="right"
+			:side="inlineEndSide()"
 		>
 			<div class="flex items-center gap-x-2 w-fit" :class="endedClass">
 				<span class="lucide-info size-4" />
@@ -52,6 +52,7 @@
 </template>
 <script setup lang="ts">
 import { inject } from 'vue'
+import { inlineEndSide } from '@/utils/textDirection'
 import { Tooltip } from 'frappe-ui'
 import { formatTime } from '@/utils'
 import { safeUrl } from '@/utils/safeUrl'
@@ -59,16 +60,18 @@ import { safeUrl } from '@/utils/safeUrl'
 type LiveClassTiming = { date: string; time: string; duration: number }
 
 defineProps<{
-	cls: LiveClassTiming & { start_url?: string; join_url?: string }
+	cls: LiveClassTiming & {
+		start_url?: string
+		join_url?: string
+		can_start?: boolean
+	}
 	endedClass: string
 }>()
 
-const user = inject<any>('$user')
 const dayjs = inject<any>('$dayjs')
 
 const getClassEnd = (cls: LiveClassTiming) => {
-	const classStart = new Date(`${cls.date}T${cls.time}`)
-	return new Date(classStart.getTime() + cls.duration * 60000)
+	return dayjs(`${cls.date}T${cls.time}`).add(cls.duration, 'minute').toDate()
 }
 
 const canAccessClass = (cls: LiveClassTiming) =>

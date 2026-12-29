@@ -8,6 +8,7 @@
 			<p class="text-p-base text-ink-gray-6">{{ signedOutPrompt }}</p>
 			<a
 				href="/login"
+				@click.prevent="redirectToLogin()"
 				class="text-p-base font-medium text-ink-gray-9 underline underline-offset-2"
 			>
 				{{ logInLabel }}
@@ -50,12 +51,8 @@
 			<SettingsRowList :groups="groups" @action="activate" />
 		</template>
 
-		<BottomSheet
-			:model-value="showColourMode"
-			:title="colourModeSheetTitle"
-			@update:model-value="showColourMode = false"
-		>
-			<div data-testid="colour-mode-sheet" class="px-3">
+		<BottomSheet v-model:open="showColourMode" :title="colourModeSheetTitle">
+			<div data-testid="colour-mode-sheet" class="px-5 pb-6">
 				<p class="pb-2 text-p-sm leading-normal text-ink-gray-6">
 					{{ colourModeSheetDescription }}
 				</p>
@@ -69,6 +66,7 @@
 </template>
 
 <script setup lang="ts">
+import { redirectToLogin } from '@/utils/login'
 // The bar is five fixed routes with no More sheet, so every other destination
 // is reachable on a phone only from here. Structure copied from Gameplan's
 // MobileMoreMenu.vue; the scale is Raven's, not Gameplan's 120px/26px.
@@ -76,7 +74,7 @@
 // heading, since the rows themselves are spans.
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { usePageMeta } from 'frappe-ui'
+import { BottomSheet, usePageMeta } from 'frappe-ui'
 import { storeToRefs } from 'pinia'
 import { sessionStore } from '@/stores/session'
 import { usersStore } from '@/stores/user'
@@ -95,7 +93,6 @@ import {
 } from '@/stores/notifications'
 import { pickPrimaryTabs } from '@/utils/mobileNav'
 import MobilePageLayout from '@/components/Layouts/pages/mobile/MobilePageLayout.vue'
-import BottomSheet from '@/components/BottomSheet.vue'
 import SettingsRowList from '@/components/Layouts/settings/mobile/SettingsRowList.vue'
 import { buildYouRows } from '@/components/Settings/Mobile/mobileRows'
 import {
@@ -190,9 +187,8 @@ watch(
 	() =>
 		ensureMobileNavLinks({
 			isSignedIn: isSignedIn.value,
-			isModerator: Boolean(userResource.data?.is_moderator),
-			isInstructor: Boolean(userResource.data?.is_instructor),
-			isEvaluator: Boolean(userResource.data?.is_evaluator),
+			canCreateProgram: Boolean(userResource.data?.can_create_program),
+			canReviewAssessments: Boolean(userResource.data?.can_review_assessments),
 			hasUserInfo: Boolean(userResource.data),
 		}),
 	{ immediate: true }
@@ -223,10 +219,6 @@ const colourModeSheetDescription = __('Applies to this device only.')
 // parameter, and a username is user-supplied.
 const viewProfileLabel = __('View profile')
 
-// `px-3` is the compensation LessonForm and PageBody's filters sheet also make:
-// BottomSheet's body is px-2 against a px-5 header, so a caller adds 12px to
-// land on the header's 20px — which is MobilePageLayout's body inset too.
-
 // A plain <a>, not a router link: /login is Frappe's own server-rendered page,
 // outside the SPA — the same reason MobileLayout's Log in tab uses
 // `window.location`.
@@ -241,7 +233,9 @@ const chooseColourMode = (mode: string): void => {
 const activate = (action: string): void => {
 	if (action === 'notifications') toggleNotifications()
 	else if (action === COLOUR_MODE_ACTION) showColourMode.value = true
-	else if (action === 'logout') logout.submit()
+	else if (action === 'logout') logout()
+	// The panel Frappe's Flow launcher adds to the page, as the sidebar's Flow does
+	else if (action === 'flow') window.flow?.toggle()
 }
 
 // usePageMeta writes document.title on mount and never restores it on unmount,

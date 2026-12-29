@@ -16,13 +16,26 @@
   "member_name",
   "member_username",
   "member_image",
+  "member_type",
   "certification_section",
   "purchased_certificate",
   "certificate",
   "section_break_8",
   "column_break_12",
-  "member_type",
-  "role"
+  "role",
+  "ai_section",
+  "due_date",
+  "score",
+  "started_on",
+  "passed_on",
+  "ai_column",
+  "acknowledged_on",
+  "signed_off_by",
+  "tutor_persona",
+  "learner_situations",
+  "learner_situations_on",
+  "learner_about",
+  "learner_about_on"
  ],
  "fields": [
   {
@@ -93,6 +106,7 @@
    "fieldname": "progress",
    "fieldtype": "Float",
    "label": "Progress",
+   "permlevel": 1,
    "read_only": 1
   },
   {
@@ -108,7 +122,8 @@
    "fieldname": "payment",
    "fieldtype": "Link",
    "label": "Payment",
-   "options": "LMS Payment"
+   "options": "LMS Payment",
+   "permlevel": 1
   },
   {
    "fieldname": "certification_section",
@@ -119,13 +134,15 @@
    "default": "0",
    "fieldname": "purchased_certificate",
    "fieldtype": "Check",
-   "label": "Purchased Certificate"
+   "label": "Purchased Certificate",
+   "permlevel": 1
   },
   {
    "fieldname": "certificate",
    "fieldtype": "Link",
    "label": "Certificate",
-   "options": "LMS Certificate"
+   "options": "LMS Certificate",
+   "permlevel": 1
   },
   {
    "fetch_from": "member.user_image",
@@ -139,12 +156,95 @@
    "label": "Enrollment from Batch",
    "options": "LMS Batch",
    "set_only_once": 1
+  },
+  {
+   "fieldname": "ai_section",
+   "fieldtype": "Section Break",
+   "label": "AI Course"
+  },
+  {
+   "fieldname": "due_date",
+   "fieldtype": "Date",
+   "label": "Due Date"
+  },
+  {
+   "fieldname": "score",
+   "fieldtype": "Percent",
+   "label": "Score",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "started_on",
+   "fieldtype": "Datetime",
+   "label": "Started On",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "description": "When every passing rule the course sets was met",
+   "fieldname": "passed_on",
+   "fieldtype": "Datetime",
+   "label": "Passed On",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "ai_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "acknowledged_on",
+   "fieldtype": "Datetime",
+   "label": "Acknowledged On",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "signed_off_by",
+   "fieldtype": "Link",
+   "label": "Signed Off By",
+   "options": "User",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "tutor_persona",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Tutor Persona"
+  },
+  {
+   "description": "Situations from the learner's own work, used to tailor role-plays",
+   "fieldname": "learner_situations",
+   "fieldtype": "JSON",
+   "hidden": 1,
+   "label": "Learner Situations"
+  },
+  {
+   "fieldname": "learner_situations_on",
+   "fieldtype": "Datetime",
+   "hidden": 1,
+   "label": "Learner Situations On"
+  },
+  {
+   "description": "The learner's role and work, as they told the tutor, so a later course does not ask again",
+   "fieldname": "learner_about",
+   "fieldtype": "Small Text",
+   "hidden": 1,
+   "label": "About The Learner"
+  },
+  {
+   "fieldname": "learner_about_on",
+   "fieldtype": "Datetime",
+   "hidden": 1,
+   "label": "About The Learner On"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-09-29 12:00:00.000000",
+ "modified": "2026-12-12 22:50:00.000000",
  "modified_by": "sayali@frappe.io",
  "module": "LMS",
  "name": "LMS Enrollment",
@@ -164,21 +264,7 @@
   },
   {
    "create": 1,
-   "email": 1,
-   "export": 1,
-   "if_owner": 1,
-   "print": 1,
-   "read": 1,
-   "report": 1,
-   "role": "LMS Student",
-   "select": 1,
-   "share": 1,
-   "write": 1
-  },
-  {
-   "create": 1,
    "delete": 1,
-   "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
@@ -191,14 +277,33 @@
   {
    "create": 1,
    "delete": 1,
-   "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Course Creator",
+   "role": "LMS Instructor",
    "share": 1,
    "write": 1
+  },
+  {
+   "doctype": "DocPerm",
+   "permlevel": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "doctype": "DocPerm",
+   "permlevel": 1,
+   "read": 1,
+   "role": "Moderator",
+   "write": 1
+  },
+  {
+   "doctype": "DocPerm",
+   "permlevel": 1,
+   "read": 1,
+   "role": "LMS Instructor"
   }
  ],
  "quick_entry": 1,

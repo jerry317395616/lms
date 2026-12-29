@@ -1,11 +1,11 @@
 <template>
 	<Dialog
 		v-model:open="show"
-		:title="__('Write a Review')"
+		:title="ownReview ? __('Edit your review') : __('Write a Review')"
 		size="xl"
 		:actions="[
 			{
-				label: 'Submit',
+				label: ownReview ? __('Save') : __('Submit'),
 				variant: 'solid',
 				onClick: ({ close }) => submitReview(close),
 			},
@@ -25,55 +25,61 @@
 	</Dialog>
 </template>
 <script setup lang="ts">
-import { Dialog, FormControl, createResource, toast, Rating } from 'frappe-ui'
-import type { FrappeResourceError } from 'frappe-ui'
-import { resourceErrorMessage, submitResource } from '@/utils/resource'
-import { reactive } from 'vue'
-import type { Resource } from '@/types'
+import { Dialog, FormControl, toast, Rating } from 'frappe-ui'
+import { useFrappePostCall, useFrappeMutation } from '@/data'
+import type { FrappeError } from '@/data'
+import { resourceErrorMessage } from '@/utils/resource'
+import { reactive, watch } from 'vue'
+import type { OwnCourseReview } from '@/types'
 
+/** Writes the member's review of a course, or edits the one they wrote. */
 const show = defineModel<boolean>()
-const reviews = defineModel<Resource<unknown> | undefined>('reloadReviews')
-const hasReviewed = defineModel<Resource<unknown> | undefined>('hasReviewed')
+
+const props = defineProps<{
+	courseName: string
+	ownReview?: OwnCourseReview | null
+}>()
+
+const emit = defineEmits<{ (e: 'saved'): void }>()
 
 const review = reactive<{ review: string; rating: number }>({
 	review: '',
 	rating: 0,
 })
 
-const props = defineProps<{
-	courseName: string
-}>()
+// The Rating control is 0–5; the doctype stores a 0–1 fraction.
+watch(
+	show,
+	(open) => {
+		if (!open) return
+		review.review = props.ownReview?.review || ''
+		review.rating = Math.round((props.ownReview?.rating || 0) * 5)
+	},
+	{ immediate: true }
+)
 
-const createReview = createResource({
-	url: 'frappe.client.insert',
-	makeParams() {
-		return {
-			doc: {
-				doctype: 'LMS Course Review',
-				course: props.courseName,
-				review: review.review,
-				// the Rating control is 0–5; the doctype stores a 0–1 fraction
-				rating: review.rating / 5,
-			},
+const fields = () => ({ review: review.review, rating: review.rating / 5 })
+
+const { call: saveReview } = useFrappePostCall(
+	'lms.lms.doctype.lms_course_review.lms_course_review.save_review'
+)
+
+const reviewSave = useFrappeMutation({
+	run: () => saveReview({ course: props.courseName, ...fields() }),
+	validate() {
+		if (!review.rating) {
+			return __('Please enter a rating.')
 		}
+	},
+	onSuccess() {
+		emit('saved')
+	},
+	onError(err: string | FrappeError) {
+		toast.error(resourceErrorMessage(err, __('Error')))
 	},
 })
 
-function submitReview(close: () => void) {
-	submitResource(createReview, review, {
-		validate() {
-			if (!review.rating) {
-				return 'Please enter a rating.'
-			}
-		},
-		onSuccess() {
-			reviews.value?.reload()
-			hasReviewed.value?.reload()
-			close()
-		},
-		onError(err: string | FrappeResourceError) {
-			toast.error(resourceErrorMessage(err, 'Error'))
-		},
-	})
+async function submitReview(close: () => void) {
+	await reviewSave.run(undefined, { onSuccess: close })
 }
 </script>

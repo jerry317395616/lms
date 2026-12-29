@@ -5,10 +5,12 @@
 		:columns="columns"
 		:rows="list.rows"
 		:loading="list.loading"
+		:error="list.error"
+		@retry="list.reload()"
 		:has-next-page="list.hasNextPage"
 		v-model:search="list.search"
 		searchable
-		empty-name="Transactions"
+		:empty-name="__('Transactions')"
 		empty-icon="lucide-landmark"
 		@new="openForm(NEW_RECORD)"
 		@load-more="list.loadMore()"

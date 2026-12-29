@@ -3,19 +3,19 @@
 		:breadcrumbs="breadcrumbs"
 		layout="list"
 		:columns="columns"
-		:rows="imports.data || []"
+		v-model:page-length="pageLength"
+		:rows="rows"
 		:list-options="listOptions"
 		:list-resource="imports"
-		:loading="imports.list.loading"
-		:has-next-page="imports.hasNextPage"
-		empty-name="Imports"
+		:loading="imports.loading"
+		:error="importsCall.error.value"
+		@retry="importsCall.mutate()"
+		:has-next-page="hasNextPage"
+		:empty-name="__('Imports')"
 		empty-icon="lucide-arrow-down-to-line"
-		:empty-description="
-			__(
-				'Import courses, batches or categories from a spreadsheet with New Import.'
-			)
-		"
-		@load-more="imports.next()"
+		:empty-title="emptyState?.title"
+		:empty-description="emptyState?.description"
+		@load-more="pages++"
 	>
 		<template #name="{ totalCount }">
 			{{
@@ -23,6 +23,14 @@
 					? __('1 Import')
 					: __('{0} Imports').format(totalCount || 0)
 			}}
+		</template>
+
+		<template #empty-actions>
+			<EmptyStateActions
+				list="imports"
+				:create-label="__('New Import')"
+				@create="newImport"
+			/>
 		</template>
 
 		<template #actions>
@@ -66,17 +74,17 @@
 	</ListPage>
 </template>
 <script setup lang="ts">
-import {
-	Badge,
-	Button,
-	createListResource,
-	Select,
-	usePageMeta,
-} from 'frappe-ui'
+import { Badge, Button, Select, usePageMeta } from 'frappe-ui'
+import { useFrappeGetDocList } from '@/data'
 import ListPage from '@/components/Layouts/pages/ListPage.vue'
+import EmptyStateActions from '@/components/EmptyStateActions.vue'
 import { sessionStore } from '@/stores/session'
-import { importTitle, LMS_IMPORT_DOCTYPES } from '@/utils/dataImport'
-import { computed, inject, onMounted, ref, watch } from 'vue'
+import {
+	canImportData,
+	importTitle,
+	LMS_IMPORT_DOCTYPES,
+} from '@/utils/dataImport'
+import { computed, inject, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 const { brand } = sessionStore()
@@ -86,7 +94,7 @@ const route = useRoute()
 const router = useRouter()
 
 onMounted(() => {
-	if (!user.data?.is_moderator) router.push({ name: 'Courses' })
+	if (!canImportData(user)) router.push({ name: 'Courses' })
 })
 
 const fromQuery = (key: string) =>
@@ -102,27 +110,47 @@ const filters = computed(() => ({
 	...(status.value && { status: status.value }),
 }))
 
-const imports = createListResource({
+const pageLength = ref(24)
+// Load More widens the limit by a page. Reset before the list sees new params,
+// so a filter change fetches one first page, not the old range.
+const pages = ref(1)
+watch([filters, pageLength], () => (pages.value = 1))
+
+const importsCall = useFrappeGetDocList<Record<string, any>>(
+	'Data Import',
+	() => ({
+		fields: [
+			'name',
+			'reference_doctype',
+			'import_type',
+			'status',
+			'payload_count',
+			'creation',
+		],
+		filters: filters.value as any,
+		orderBy: { field: 'creation', order: 'desc' },
+		limit: pageLength.value * pages.value,
+	})
+)
+
+const rows = computed(() =>
+	(importsCall.data.value ?? []).map((row) => ({
+		...row,
+		reference_doctype: importTitle(row.reference_doctype),
+		import_type: __(row.import_type),
+		creation: dayjs(row.creation).format('DD MMM YYYY, hh:mm a'),
+	}))
+)
+
+const hasNextPage = computed(
+	() => (importsCall.data.value?.length ?? 0) >= pageLength.value * pages.value
+)
+
+const imports = reactive({
 	doctype: 'Data Import',
-	fields: [
-		'name',
-		'reference_doctype',
-		'import_type',
-		'status',
-		'payload_count',
-		'creation',
-	],
-	filters: filters.value,
-	orderBy: 'creation desc',
-	pageLength: 24,
-	auto: true,
-	transform: (rows: Record<string, any>[]) =>
-		rows.map((row) => ({
-			...row,
-			reference_doctype: importTitle(row.reference_doctype),
-			import_type: __(row.import_type),
-			creation: dayjs(row.creation).format('DD MMM YYYY, hh:mm a'),
-		})),
+	filters,
+	loading: importsCall.isValidating,
+	start: computed(() => pageLength.value * (pages.value - 1)),
 })
 
 // Follows the URL too, so opening Import from the menu clears the filters.
@@ -134,15 +162,13 @@ watch(
 	}
 )
 
-watch(filters, (next) => {
+watch(filters, () => {
 	router.replace({
 		query: {
 			...(doctype.value && { doctype: doctype.value }),
 			...(status.value && { status: status.value }),
 		},
 	})
-	imports.update({ filters: next })
-	imports.reload()
 })
 
 const doctypeOptions = computed(() => [
@@ -174,6 +200,13 @@ const listOptions = {
 		name: 'DataImport',
 		params: { importName: row.name },
 	}),
+}
+
+const emptyState = {
+	title: __('No imports yet'),
+	description: __(
+		'Bring in courses, batches or categories from a spreadsheet instead of adding them one by one.'
+	),
 }
 
 const newImport = () =>

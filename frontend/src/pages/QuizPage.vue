@@ -1,7 +1,11 @@
 <template>
-	<PageHeader v-if="!fromLesson" :breadcrumbs="breadcrumbs" />
+	<PageHeader
+		v-if="!fromLesson"
+		:breadcrumbs="breadcrumbs"
+		:loading="title.isLoading"
+	/>
 	<div
-		class="md:w-7/12 md:mx-auto mx-4 py-6"
+		class="md:w-7/12 md:mx-auto mx-4 py-6 flex grow flex-col"
 		:class="{ 'pt-4 md:w-full': fromLesson }"
 	>
 		<Quiz :quizName="quizID" />
@@ -9,22 +13,17 @@
 </template>
 <script setup>
 import Quiz from '@/components/Quiz.vue'
-import { createResource, usePageMeta } from 'frappe-ui'
+import { usePageMeta } from 'frappe-ui'
+import { useFrappeGetCall } from '@/data'
 import PageHeader from '@/components/Layouts/pages/PageHeader.vue'
-import { computed, inject, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, inject, onMounted, reactive, ref } from 'vue'
 import { sessionStore } from '../stores/session'
 
 const { brand } = sessionStore()
 const user = inject('$user')
-const router = useRouter()
 const fromLesson = ref(false)
 
 onMounted(() => {
-	if (!user.data) {
-		router.push({ name: 'Courses' })
-	}
-
 	if (new URLSearchParams(window.location.search).get('fromLesson')) {
 		fromLesson.value = true
 	}
@@ -37,19 +36,14 @@ const props = defineProps({
 	},
 })
 
-const title = createResource({
-	url: 'frappe.client.get_value',
-	params: {
-		doctype: 'LMS Quiz',
-		fieldname: 'title',
-		filters: {
-			name: props.quizID,
-		},
-	},
-	auto: true,
-})
+const title = reactive(
+	useFrappeGetCall(
+		'lms.lms.doctype.lms_quiz.lms_quiz.get_quiz_with_questions',
+		{ quiz: props.quizID }
+	)
+)
 
-const quizTitle = computed(() => title.data?.title || __('Quiz'))
+const quizTitle = computed(() => title.data?.message?.quiz?.title || __('Quiz'))
 
 const breadcrumbs = computed(() => {
 	// A learner arrives from a shared link. The authoring trail would lead to pages

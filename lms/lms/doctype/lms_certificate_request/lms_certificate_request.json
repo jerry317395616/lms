@@ -22,6 +22,7 @@
   "date",
   "day",
   "google_meet_link",
+  "event",
   "column_break_ddyh",
   "start_time",
   "end_time",
@@ -35,21 +36,25 @@
    "in_standard_filter": 1,
    "label": "Course",
    "options": "LMS Course",
-   "reqd": 1
+   "reqd": 1,
+   "search_index": 1
   },
   {
    "fieldname": "member",
    "fieldtype": "Link",
    "label": "Member",
    "options": "User",
-   "reqd": 1
+   "reqd": 1,
+   "search_index": 1
   },
   {
    "fieldname": "evaluator",
    "fieldtype": "Link",
    "in_standard_filter": 1,
    "label": "Evaluator",
-   "options": "User"
+   "options": "User",
+   "permlevel": 1,
+   "search_index": 1
   },
   {
    "fieldname": "date",
@@ -101,6 +106,16 @@
    "fieldname": "google_meet_link",
    "fieldtype": "Data",
    "label": "Google Meet Link",
+   "permlevel": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "event",
+   "fieldtype": "Link",
+   "label": "Calendar Event",
+   "no_copy": 1,
+   "options": "Event",
+   "permlevel": 1,
    "read_only": 1
   },
   {
@@ -108,7 +123,8 @@
    "fieldtype": "Link",
    "in_standard_filter": 1,
    "label": "Batch",
-   "options": "LMS Batch"
+   "options": "LMS Batch",
+   "search_index": 1
   },
   {
    "fieldname": "section_break_ikne",
@@ -150,15 +166,16 @@
    "fieldtype": "Select",
    "in_standard_filter": 1,
    "label": "Status",
-   "options": "Upcoming\nCompleted\nCancelled",
+   "options": "Upcoming\nAwaiting Result\nCompleted\nCancelled",
+   "permlevel": 1,
    "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-02-23 14:45:44.994705",
- "modified_by": "sayali@frappe.io",
+ "modified": "2026-12-12 09:00:00.000000",
+ "modified_by": "Administrator",
  "module": "LMS",
  "name": "LMS Certificate Request",
  "owner": "Administrator",
@@ -179,7 +196,6 @@
   {
    "create": 1,
    "delete": 1,
-   "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
@@ -190,37 +206,52 @@
   },
   {
    "create": 1,
-   "email": 1,
-   "export": 1,
-   "if_owner": 1,
-   "print": 1,
-   "read": 1,
-   "report": 1,
-   "role": "LMS Student",
-   "share": 1
-  },
-  {
-   "create": 1,
    "delete": 1,
-   "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Batch Evaluator",
+   "role": "LMS Evaluator",
    "share": 1,
    "write": 1
   },
   {
    "create": 1,
    "delete": 1,
-   "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Course Creator",
+   "role": "LMS Instructor",
    "share": 1,
+   "write": 1
+  },
+  {
+   "doctype": "DocPerm",
+   "permlevel": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "doctype": "DocPerm",
+   "permlevel": 1,
+   "read": 1,
+   "role": "Moderator",
+   "write": 1
+  },
+  {
+   "doctype": "DocPerm",
+   "permlevel": 1,
+   "read": 1,
+   "role": "LMS Evaluator",
+   "write": 1
+  },
+  {
+   "doctype": "DocPerm",
+   "permlevel": 1,
+   "read": 1,
+   "role": "LMS Instructor",
    "write": 1
   }
  ],
@@ -231,6 +262,10 @@
   {
    "color": "Blue",
    "title": "Upcoming"
+  },
+  {
+   "color": "Orange",
+   "title": "Awaiting Result"
   },
   {
    "color": "Green",

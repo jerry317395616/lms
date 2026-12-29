@@ -1,6 +1,6 @@
 <template>
 	<div class="lg:h-[88vh]">
-		<div class="grid grid-cols-1 lg:grid-cols-[2fr,1fr] gap-5">
+		<div class="grid grid-cols-1 @4xl:grid-cols-[2fr,1fr] gap-5">
 			<div class="p-5">
 				<div class="mb-8 space-y-2">
 					<div class="text-lg-semibold text-ink-gray-9">
@@ -29,21 +29,30 @@
 						>
 							<template #cell="{ column, row, value }">
 								<span v-if="column.key === 'progress'">
-									{{ getProgress(row.course) }}%
+									{{ Math.round(value || 0) }}%
 								</span>
 								<span v-else>{{ value }}</span>
 							</template>
 						</ResponsiveListView>
-						<div v-else class="text-ink-gray-7">
-							{{ __('No courses added to this batch') }}
-						</div>
+						<SectionEmptyState
+							v-else
+							icon="lucide-book-open"
+							:message="
+								__(
+									'Courses for this batch show up here once your instructors add them.'
+								)
+							"
+						/>
 					</div>
-					<!-- <BatchCourses :batch="batch" /> -->
-					<Assessments :batch="batch.data.name" />
+					<Assessments
+						:batch="batch.data.name"
+						:canManage="Boolean(batch.data.can_manage_assessments)"
+						:expected="batch.data.assessments?.length"
+					/>
 				</div>
 			</div>
 			<div class="border-t divide-y lg:border-s lg:border-t-0 lg:h-[88vh]">
-				<div v-if="batch.data?.evaluation" class="p-4 mb-5">
+				<div v-if="batch.data?.evaluation" class="p-5">
 					<UpcomingEvaluations
 						:batch="batch.data.name"
 						:endDate="batch.data.evaluation_end_date"
@@ -58,10 +67,9 @@
 	</div>
 </template>
 <script setup>
+import SectionEmptyState from '@/components/SectionEmptyState.vue'
 import { computed, inject } from 'vue'
-import { createListResource } from 'frappe-ui'
 import Assessments from '@/pages/Batches/components/Assessments.vue'
-import BatchCourses from '@/pages/Batches/components/BatchCourses.vue'
 import BatchFeedback from '@/pages/Batches/components/BatchFeedback.vue'
 import ResponsiveListView from '@/components/ResponsiveListView.vue'
 import UpcomingEvaluations from '@/components/UpcomingEvaluations.vue'
@@ -79,21 +87,6 @@ const props = defineProps({
 	},
 })
 
-const progressList = createListResource({
-	doctype: 'LMS Enrollment',
-	filters: {
-		member: user.data?.name,
-		course: ['in', props.batch.data?.courses?.map((c) => c.course)],
-	},
-	fields: ['course', 'progress', 'name'],
-	auto: true,
-})
-
-const getProgress = (course) => {
-	const progress = progressList.data?.find((p) => p.course === course)
-	return progress ? Math.round(progress.progress) : 0
-}
-
 const courseColumns = [
 	{
 		key: 'title',
@@ -108,7 +101,7 @@ const courseColumns = [
 
 const courseListOptions = computed(() => ({
 	showTooltip: false,
-	selectable: user.data?.is_student ? false : true,
+	selectable: Boolean(user.data?.can_review_assessments),
 	getRowRoute: (row) => ({
 		name: 'CourseDetail',
 		params: { courseName: row.course },

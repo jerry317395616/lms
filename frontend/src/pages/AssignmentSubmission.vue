@@ -1,5 +1,13 @@
 <template>
-	<PageHeader v-if="!fromLesson" :breadcrumbs="breadcrumbs" />
+	<PageHeader
+		v-if="!fromLesson"
+		:breadcrumbs="breadcrumbs"
+		:loading="titleLoading"
+	>
+		<template #actions>
+			<AssessmentAuthors doctype="LMS Assignment" :name="assignmentID" />
+		</template>
+	</PageHeader>
 	<div class="overflow-hidden h-[calc(100vh-3.2rem)]">
 		<Assignment
 			:key="`${assignmentID}-${submissionName}`"
@@ -10,11 +18,13 @@
 	</div>
 </template>
 <script setup lang="ts">
-import { createResource, usePageMeta } from 'frappe-ui'
+import { usePageMeta } from 'frappe-ui'
+import { useFrappeGetCall } from '@/data'
 import PageHeader from '@/components/Layouts/pages/PageHeader.vue'
 import { computed, inject, onMounted, ref } from 'vue'
 import { sessionStore } from '../stores/session'
 import Assignment from '@/components/Assignment.vue'
+import AssessmentAuthors from '@/components/Assessment/AssessmentAuthors.vue'
 import { provideStudentView } from '@/composables/useStudentView'
 import type { UserResource } from '@/composables/useStudentView'
 
@@ -37,30 +47,20 @@ const props = withDefaults(
 	{ submissionName: 'new' }
 )
 
-const title = createResource<{ title: string }>({
-	url: 'frappe.client.get_value',
-	params: {
-		doctype: 'LMS Assignment',
-		fieldname: 'title',
-		filters: {
-			name: props.assignmentID,
-		},
-	},
-	auto: true,
+const { data: title, isLoading: titleLoading } = useFrappeGetCall<{
+	message: { title: string }
+}>('lms.lms.doctype.lms_assignment.lms_assignment.get_assignment', {
+	name: props.assignmentID,
 })
 
 onMounted(() => {
-	if (!user.data) {
-		window.location.href = '/login'
-	}
-
 	if (new URLSearchParams(window.location.search).get('fromLesson')) {
 		fromLesson.value = true
 	}
 })
 
 const assignmentTitle = computed<string>(
-	() => title.data?.title || __('Assignment')
+	() => title.value?.message?.title || __('Assignment')
 )
 
 const breadcrumbs = computed(() => {

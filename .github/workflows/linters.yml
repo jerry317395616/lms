@@ -11,49 +11,48 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  commit-lint:
-    name: 'Semantic Commits'
+  # One job: the commit check and the rule scans each take under a minute, and
+  # a second job mostly waits in the org-wide runner queue.
+  linters:
+    name: Linters
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: github.event_name == 'pull_request'
 
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 200
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          check-latest: true
-
-      - name: Check commit titles
-        run: |
-          npm install @commitlint/cli @commitlint/config-conventional
-          npx commitlint --verbose --from ${{ github.event.pull_request.base.sha }} --to ${{ github.event.pull_request.head.sha }}
-
-  linters:
-    name: Semgrep Rules
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
-
-    steps:
-      - uses: actions/checkout@v3
 
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
           python-version: '3.14'
 
+      # Same scheme as the bench action's package cache, so the two share entries.
       - name: Cache pip
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('**/*requirements.txt', '**/pyproject.toml', '**/setup.py') }}
+          key: packages-linters-${{ hashFiles('**/*requirements.txt', '**/pyproject.toml', '**/setup.py') }}
           restore-keys: |
-            ${{ runner.os }}-pip-
-            ${{ runner.os }}-
+            packages-
+
+      # pre-commit's own Node (for prettier and eslint) needs libatomic, which frappe-arc runners lack.
+      - name: Install libatomic
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libatomic1
 
       - name: Install and Run Pre-commit
         uses: pre-commit/action@v3.0.1
+
+      - name: Quality gate (complexity, file length, API rules)
+        # Known violations live in .github/quality-baseline.json, which may only shrink.
+        run: |
+          pip install ruff
+          python .github/helper/quality_gate.py
+
+      - name: Method types match the server
+        run: python .github/helper/generate_method_types.py --check
 
       - name: Test the changed-test classifier
         run: .github/helper/test-changed-tests.sh
@@ -85,3 +84,35 @@ jobs:
         # --error is required: a bare `semgrep scan` prints its findings and
         # still exits 0, so without it this step could never fail.
         run: semgrep scan --error --config ./.github/semgrep/tailwind-rtl.yml
+
+      # Last, so a bad commit subject still gets the lint findings above.
+      # --no-save and --ignore-scripts keep the tree the scans just saw clean:
+      # a plain install rewrites package.json and runs the frontend install.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          check-latest: true
+
+      - name: Check commit titles
+        run: |
+          npm install --no-save --ignore-scripts @commitlint/cli @commitlint/config-conventional
+          npx commitlint --verbose --from ${{ github.event.pull_request.base.sha }} --to ${{ github.event.pull_request.head.sha }}
+
+  deps-vulnerable-check:
+    name: 'Vulnerable Dependency Check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+
+      - name: Install and run pip-audit
+        run: |
+          pip install pip-audit
+          # Its default cache sits under the home folder, which platformdirs refuses on this
+          # self-hosted runner ("writable by another user"); the job's own temp folder is fine.
+          pip-audit --desc on --cache-dir "$RUNNER_TEMP/pip-audit-cache" .

@@ -22,7 +22,9 @@
    "in_list_view": 1,
    "label": "Member",
    "options": "User",
-   "reqd": 1
+   "reqd": 1,
+   "search_index": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "batch",
@@ -30,7 +32,9 @@
    "in_list_view": 1,
    "label": "Batch",
    "options": "LMS Batch",
-   "reqd": 1
+   "reqd": 1,
+   "search_index": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "feedback",
@@ -76,7 +80,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-01-14 08:53:38.088168",
+ "modified": "2026-12-18 10:28:24.141834",
  "modified_by": "sayali@frappe.io",
  "module": "LMS",
  "name": "LMS Batch Feedback",
@@ -96,20 +100,7 @@
   },
   {
    "create": 1,
-   "email": 1,
-   "export": 1,
-   "if_owner": 1,
-   "print": 1,
-   "read": 1,
-   "report": 1,
-   "role": "LMS Student",
-   "share": 1,
-   "write": 1
-  },
-  {
-   "create": 1,
    "delete": 1,
-   "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
@@ -121,12 +112,11 @@
   {
    "create": 1,
    "delete": 1,
-   "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Batch Evaluator",
+   "role": "LMS Instructor",
    "share": 1,
    "write": 1
   }

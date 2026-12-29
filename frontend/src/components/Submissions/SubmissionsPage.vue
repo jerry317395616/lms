@@ -1,27 +1,38 @@
 <template>
 	<ListPage
 		:breadcrumbs="breadcrumbs"
-		:title="__(config.title)"
+		:title="config.title"
 		layout="list"
 		:columns="config.columns"
-		:rows="submissions.data || []"
-		:loading="submissions.loading"
+		:rows="rows"
+		:loading="submissions.isValidating"
+		:error="submissions.error"
+		@retry="submissions.mutate()"
 		:total-count="totalSubmissions.data ?? null"
-		:has-next-page="submissions.hasNextPage"
+		:has-next-page="hasNextPage"
 		:list-options="listOptions"
 		v-model:page-length="pageLength"
 		:empty-name="config.emptyName"
 		:empty-icon="config.emptyIcon"
-		@load-more="submissions.next()"
+		:empty-title="config.emptyTitle"
+		:empty-description="config.emptyDescription"
+		@load-more="page++"
 	>
+		<template v-if="config.scopeCrumb" #actions>
+			<AssessmentAuthors
+				:doctype="config.scopeCrumb.doctype"
+				:name="scopeValue || null"
+			/>
+		</template>
 		<template #filters>
 			<template v-for="field in config.filters" :key="field.key">
 				<Link
 					v-if="field.doctype"
 					:doctype="field.doctype"
+					:query="field.query"
 					:modelValue="filterValue(field.key)"
-					:placeholder="__(field.placeholder)"
-					:aria-label="__(field.placeholder)"
+					:placeholder="field.placeholder"
+					:aria-label="field.placeholder"
 					:readonly="isLocked(field.key)"
 					@update:modelValue="(value: string) => setFilter(field.key, value)"
 				/>
@@ -29,8 +40,8 @@
 					v-else
 					:modelValue="filterValue(field.key)"
 					:options="field.options"
-					:placeholder="__(field.placeholder)"
-					:aria-label="__(field.placeholder)"
+					:placeholder="field.placeholder"
+					:aria-label="field.placeholder"
 					@update:modelValue="
 						(value?: SelectOptionValue) =>
 							setFilter(field.key, (value as string) ?? '')
@@ -67,21 +78,23 @@
 </template>
 
 <script setup lang="ts">
-import {
-	Button,
-	call,
-	createListResource,
-	createResource,
-	toast,
-	usePageMeta,
-} from 'frappe-ui'
+import { Button, toast, usePageMeta } from 'frappe-ui'
 import type { SelectOptionValue } from 'frappe-ui'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
+import {
+	useCount,
+	useFrappe,
+	useFrappeGetCall,
+	useFrappeGetDocList,
+} from '@/data'
+import type { Filter } from '@/data'
+import type { ListRow } from '@/types'
 import { useRouter } from 'vue-router'
 import { sessionStore } from '@/stores/session'
 import Link from '@/components/Controls/Link.vue'
 import Select from '@/components/Controls/Select.vue'
 import ListPage from '@/components/Layouts/pages/ListPage.vue'
+import AssessmentAuthors from '@/components/Assessment/AssessmentAuthors.vue'
 import type { Breadcrumb, ListViewOptions, SubmissionsConfig } from '@/types'
 
 const props = withDefaults(
@@ -144,57 +157,79 @@ const setFilter = (key: string, value: string): void => {
 	filters[key] = value ?? ''
 }
 
-const submissions = createListResource({
-	doctype: props.config.doctype,
-	fields: props.config.fields,
-	orderBy: props.config.orderBy,
-	filters: activeFilters(),
-	pageLength: 24,
-	auto: false,
-	transform: props.config.transform,
-})
-
-const totalSubmissions = createResource({
-	url: 'frappe.client.get_count',
-	makeParams: () => ({
-		doctype: props.config.doctype,
-		filters: activeFilters(),
-	}),
-	auto: false,
-})
-
-onMounted(() => {
-	submissions.update({ filters: activeFilters(), start: 0 })
-	submissions.reload()
-	totalSubmissions.reload()
-})
-
-watch(
-	filters,
-	() => {
-		const query = { ...router.currentRoute.value.query }
-		props.config.filters.forEach((field) => {
-			// No isLocked skip: a locked key's entry here is always '', so the
-			// else-branch strips one that arrives later instead of preserving it.
-			if (filters[field.key]) query[field.key] = filters[field.key]
-			else delete query[field.key]
-		})
-		router.push({ query })
-
-		submissions.update({ filters: activeFilters(), start: 0 })
-		submissions.reload()
-		totalSubmissions.reload()
-	},
-	{ deep: true }
-)
-
+const filterValues = computed(activeFilters)
+const page = ref<number>(1)
 const pageLength = ref<number>(24)
+const limit = computed(() => pageLength.value * page.value)
 
-watch(pageLength, (value: number) => {
-	// reload() ignores a new pageLength while start > 0: it refetches the
-	// already loaded rows instead, so paging must be reset for it to apply.
-	submissions.update({ pageLength: value, start: 0 })
-	submissions.reload()
+// A new filter or page size starts from the first page, in the same fetch.
+watch([filterValues, pageLength], () => (page.value = 1), { flush: 'sync' })
+
+watch(filters, () => {
+	const query = { ...router.currentRoute.value.query }
+	props.config.filters.forEach((field) => {
+		// No isLocked skip: a locked key's entry here is always '', so the
+		// else-branch strips one that arrives later instead of preserving it.
+		if (filters[field.key]) query[field.key] = filters[field.key]
+		else delete query[field.key]
+	})
+	router.push({ query })
+})
+
+// A learner's list goes through a method that answers like get_list; anyone
+// else reads the doctype. Load more grows the limit.
+const { listUrl, countUrl } = props.config
+const [orderField, order] = props.config.orderBy.split(' ')
+const docList = useFrappeGetDocList<ListRow>(
+	listUrl ? null : props.config.doctype,
+	() => ({
+		fields: props.config.fields,
+		// The server takes a filters dict too; the SDK types only the list form.
+		filters: filterValues.value as unknown as Filter[],
+		orderBy: { field: orderField, order: order as 'asc' | 'desc' },
+		limit: limit.value,
+	})
+)
+const methodList = useFrappeGetCall<{ message: ListRow[] }>(
+	listUrl ?? null,
+	() => ({
+		filters: filterValues.value,
+		limit_start: 0,
+		limit_page_length: limit.value,
+	}),
+	undefined,
+	undefined,
+	'POST'
+)
+const submissions = reactive(listUrl ? methodList : docList)
+const loadedRows = computed<ListRow[]>(() =>
+	listUrl ? methodList.data.value?.message ?? [] : docList.data.value ?? []
+)
+const rows = computed(() =>
+	props.config.transform
+		? props.config.transform(loadedRows.value)
+		: loadedRows.value
+)
+const hasNextPage = computed(() => loadedRows.value.length === limit.value)
+
+const ownCount = useFrappeGetCall<{ message: number }>(
+	countUrl ?? null,
+	() => ({
+		filters: filterValues.value,
+	}),
+	undefined,
+	undefined,
+	'POST'
+)
+const doctypeCount = useCount(
+	countUrl ? null : props.config.doctype,
+	filterValues
+)
+const totalSubmissions = reactive({
+	data: computed(() =>
+		countUrl ? ownCount.data.value?.message : doctypeCount.data.value
+	),
+	reload: () => (countUrl ? ownCount.mutate() : doctypeCount.mutate()),
 })
 
 const listOptions = computed<ListViewOptions>(() => ({
@@ -206,6 +241,7 @@ const listOptions = computed<ListViewOptions>(() => ({
 	getRowRoute: props.config.getRowRoute,
 }))
 
+const { call } = useFrappe()
 const deleting = ref<boolean>(false)
 
 // The trigger renders as its icon alone — frappe-ui reads `label` into
@@ -239,7 +275,7 @@ const deleteSubmissions = async (
 	try {
 		results = await Promise.allSettled(
 			names.map((name) =>
-				call('frappe.client.delete', {
+				call.post('frappe.client.delete', {
 					doctype: props.config.doctype,
 					name,
 				})
@@ -263,7 +299,7 @@ const deleteSubmissions = async (
 
 	const deleted = names.length - failed.length
 	if (deleted) {
-		submissions.reload()
+		submissions.mutate()
 		totalSubmissions.reload()
 	}
 
@@ -291,25 +327,20 @@ const scopeValue = computed<string>(() => {
 	return props.lockedFilters[key] ?? filters[key] ?? ''
 })
 
-const scopeTitle = createResource({
-	url: 'frappe.client.get_value',
-	makeParams: () => ({
-		doctype: props.config.scopeCrumb?.doctype,
-		fieldname: props.config.scopeCrumb?.titleField,
-		filters: { name: scopeValue.value },
-	}),
-	auto: false,
-})
-
-watch(
-	scopeValue,
-	(value) => {
-		// Cleared first: reload() keeps the old title until the reply, and for
-		// good on failure, so the crumb would name the wrong assessment.
-		scopeTitle.data = null
-		if (value) scopeTitle.reload()
-	},
-	{ immediate: true }
+// No previous data: until the reply, and for good on failure, the crumb shows
+// the bare value rather than name the wrong assessment.
+const scopeTitle = reactive(
+	useFrappeGetCall<{ message: Record<string, string> }>(
+		() => (scopeValue.value ? 'frappe.client.get_value' : null),
+		() => ({
+			doctype: props.config.scopeCrumb?.doctype,
+			fieldname: props.config.scopeCrumb?.titleField,
+			filters: { name: scopeValue.value },
+		}),
+		undefined,
+		{ keepPreviousData: false },
+		'POST'
+	)
 )
 
 const breadcrumbs = computed<Breadcrumb[]>(() => {
@@ -317,18 +348,18 @@ const breadcrumbs = computed<Breadcrumb[]>(() => {
 	const scope = props.config.scopeCrumb
 	if (scope && scopeValue.value) {
 		const titleField = scope.titleField
-		const resolved = scopeTitle.data as Record<string, string> | null
+		const resolved = scopeTitle.data?.message
 		crumbs.push({
 			label: resolved?.[titleField] || scopeValue.value,
 			route: scope.route(scopeValue.value),
 		})
 	}
-	crumbs.push({ label: __(props.config.title) })
+	crumbs.push({ label: props.config.title })
 	return crumbs
 })
 
 usePageMeta(() => ({
-	title: __(props.config.pageTitle),
+	title: props.config.pageTitle,
 	icon: brand.favicon,
 }))
 </script>

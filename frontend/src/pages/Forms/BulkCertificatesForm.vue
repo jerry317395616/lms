@@ -1,17 +1,29 @@
 <template>
-	<FormShell :title="__('Generate Certificates')" size="lg" @close="close">
+	<FormShell
+		:title="__('Generate Certificates')"
+		size="lg"
+		:loading="loadingBatch || failedBatch"
+		:message="refusal"
+		@close="close"
+	>
+		<template #loading>
+			<FormLoadState
+				kind="certificates"
+				:failed="failedBatch && !loadingBatch"
+				class="min-h-[24.5rem]"
+				@retry="batch.reload().catch(() => {})"
+			/>
+		</template>
 		<template #default>
-			<div v-if="loadingBatch" class="p-4 text-base text-ink-gray-6">
-				{{ __('Loading...') }}
-			</div>
-			<div v-else-if="refusal" class="p-4 text-base text-ink-gray-6">
-				{{ refusal }}
-			</div>
-			<div v-else data-testid="bulk-certificates-fields" class="space-y-4">
+			<div
+				data-testid="bulk-certificates-fields"
+				class="min-h-[24.5rem] space-y-4"
+			>
 				<Link
 					v-model="details.evaluator"
 					:label="__('Evaluator')"
-					doctype="Course Evaluator"
+					doctype="Evaluator Schedule"
+					query="lms.lms.evaluations.availability.search_evaluators"
 				/>
 				<FormControl
 					type="date"
@@ -34,6 +46,7 @@
 				<Link
 					v-model="details.template"
 					:label="__('Template')"
+					required
 					doctype="Print Format"
 					:filters="{
 						doc_type: 'LMS Certificate',
@@ -52,27 +65,24 @@
 			</div>
 		</template>
 		<template #actions>
-			<div
-				v-if="!refusal && !loadingBatch"
-				class="flex items-center justify-end"
-			>
-				<HeaderButton
-					data-testid="bulk-certificates-save"
-					:label="__('Generate')"
-					variant="solid"
-					:loading="generating"
-					@click="generateCertificates()"
-				/>
-			</div>
+			<HeaderButton
+				data-testid="bulk-certificates-save"
+				:label="__('Generate')"
+				variant="solid"
+				:loading="generating"
+				@click="generateCertificates()"
+			/>
 		</template>
 	</FormShell>
 </template>
 <script setup>
 import { computed, inject, reactive, ref } from 'vue'
-import { createResource, FormControl, toast } from 'frappe-ui'
+import { FormControl, toast } from 'frappe-ui'
+import { useFrappePostCall, useFrappeMutation } from '@/data'
 import { useRoute } from 'vue-router'
 import BooleanSwitch from '@/components/Controls/BooleanSwitch.vue'
 import FormShell from '@/components/FormShell.vue'
+import FormLoadState from '@/components/FormLoadState.vue'
 import HeaderButton from '@/components/HeaderButton.vue'
 import Link from '@/components/Controls/Link.vue'
 import {
@@ -80,7 +90,7 @@ import {
 	useBatchDetails,
 } from '@/composables/useBatchForms'
 import { useFormRoute } from '@/composables/useFormRoute'
-import { resourceErrorMessage, submitResource } from '@/utils/resource'
+import { resourceErrorMessage } from '@/utils/resource'
 import { getDateFormat } from '@/utils/format'
 
 const props = defineProps({
@@ -91,7 +101,6 @@ const props = defineProps({
 })
 
 const dayjs = inject('$dayjs')
-const user = inject('$user')
 const route = useRoute()
 const readOnlyMode = window.read_only_mode
 const dateFormat = getDateFormat()
@@ -103,17 +112,11 @@ const { close } = useFormRoute(
 )
 
 // Parent context a URL cannot carry: `students` (who we mint certificates for)
-// and `courses` (the Course select). Its own fetch, NOT the page's instance —
-// see useBatchForms.ts for why sharing one is not available here.
+// and `courses` (the Course select).
 const batch = useBatchDetails(() => props.batchName)
 
 const loadingBatch = computed(() => !batch.data && batch.loading)
-
-const isAdmin = computed(() =>
-	Boolean(
-		user.data?.is_moderator || user.data?.is_evaluator || batch.data?.can_manage
-	)
-)
+const failedBatch = computed(() => !batch.data && Boolean(batch.error))
 
 // Lifted off the opener in BatchDetail.vue — "Generate Certificates" only
 // exists inside a Dropdown gated on `isAdmin`, and only when the batch is a
@@ -123,7 +126,7 @@ const isAdmin = computed(() =>
 // DocPerms on `LMS Certificate` are what actually stop an unentitled insert.
 const refusal = computed(() => {
 	if (readOnlyMode) return __('This site is in read-only mode.')
-	if (!isAdmin.value)
+	if (!batch.data?.can_certify)
 		return __('You are not permitted to generate certificates for this batch.')
 	if (!batch.data?.certification)
 		return __('Certificates are not enabled for this batch.')
@@ -144,24 +147,15 @@ const details = reactive({
 // The server certifies each student under the caller's own permissions, so this
 // form never holds their addresses. On any failure the form stays open, so the
 // toasts land where the user can act on them.
-const createCertificates = createResource({
-	url: 'lms.lms.api.generate_batch_certificates',
-	makeParams() {
-		return {
-			batch: props.batchName,
-			details: {
-				issue_date: details.issue_date,
-				expiry_date: details.expiry_date,
-				template: details.template,
-				published: details.published,
-				course: details.course,
-				evaluator: details.evaluator,
-			},
-		}
-	},
-})
+const { call: createCertificates } = useFrappePostCall(
+	'lms.lms.certificates.staff.generate_batch_certificates'
+)
 
 const generating = ref(false)
+
+const createCertificatesMutation = useFrappeMutation({
+	run: createCertificates,
+})
 
 const generateCertificates = async () => {
 	if (refusal.value || generating.value) return
@@ -169,11 +163,20 @@ const generateCertificates = async () => {
 	let errors = []
 	let failed = false
 	try {
-		await submitResource(
-			createCertificates,
-			{},
+		await createCertificatesMutation.run(
 			{
-				onSuccess(result) {
+				batch: props.batchName,
+				details: {
+					issue_date: details.issue_date,
+					expiry_date: details.expiry_date,
+					template: details.template,
+					published: details.published,
+					course: details.course,
+					evaluator_username: details.evaluator,
+				},
+			},
+			{
+				onSuccess({ message: result }) {
 					errors = result?.errors || []
 				},
 				onError(err) {
@@ -187,7 +190,15 @@ const generateCertificates = async () => {
 	} finally {
 		generating.value = false
 	}
-	errors.forEach((message) => toast.error(message))
+	// One toast for the batch, not one per student.
+	if (errors.length === 1) toast.error(errors[0])
+	else if (errors.length > 1)
+		toast.error(
+			__('{0} certificates could not be generated. First error: {1}').format(
+				errors.length,
+				errors[0]
+			)
+		)
 	if (failed || errors.length) return
 	toast.success(__('Certificates generated successfully'))
 	close()

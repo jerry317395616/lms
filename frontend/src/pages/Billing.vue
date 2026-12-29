@@ -1,13 +1,25 @@
 <template>
 	<PageHeader :breadcrumbs="breadcrumbs" />
 	<PageBody :title="__('Billing Details')">
-		<div v-if="access.data?.access && orderSummary.data" class="px-5 pb-10">
-			<div class="flex flex-col lg:flex-row justify-between">
+		<span class="sr-only" role="status">{{ loadingAnnouncement }}</span>
+		<SkeletonLoader v-if="isPending" variant="form" />
+		<div v-else-if="canCheckout && orderSummary.data" class="px-5 pb-10">
+			<Alert
+				v-if="isPreview"
+				class="mb-6"
+				:title="__('Student view')"
+				:description="
+					__(
+						'This is the checkout a learner sees. No payment is taken: proceeding enrolls you as a preview learner.'
+					)
+				"
+			/>
+			<div class="flex flex-col @4xl:flex-row justify-between">
 				<div class="flex flex-col lg:order-last mb-10 lg:mt-10 lg:w-1/4">
 					<div class="h-fit bg-surface-gray-2 rounded-5 p-5 space-y-4">
 						<div class="space-y-1">
 							<div class="text-ink-gray-6 uppercase text-xs">
-								{{ __('Payment for ') }} {{ type }}:
+								{{ paymentForLabel }}
 							</div>
 							<div class="leading-5 text-ink-gray-9">
 								{{ orderSummary.data.title }}
@@ -100,7 +112,7 @@
 							{{ __('Address') }}
 						</h2>
 					</div>
-					<div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+					<div class="grid grid-cols-1 @2xl:grid-cols-2 gap-5">
 						<div class="space-y-4">
 							<FormControl
 								:label="__('Billing Name')"
@@ -133,7 +145,7 @@
 								autocomplete="address-level1"
 								:options="INDIAN_STATE_OPTIONS"
 								:placeholder="__('Select a state')"
-								:required="!!fieldMeta.state?.reqd"
+								:required="true"
 							/>
 							<FormControl
 								v-else
@@ -186,7 +198,7 @@
 						</div>
 					</div>
 					<div
-						class="flex flex-col lg:flex-row items-start lg:items-center justify-between border-t pt-4 mt-8 space-y-4 lg:space-y-0"
+						class="flex flex-col @4xl:flex-row items-start lg:items-center justify-between border-t pt-4 mt-8 space-y-4 lg:space-y-0"
 					>
 						<div>
 							<FormControl
@@ -212,6 +224,8 @@
 							variant="solid"
 							size="md"
 							class="ms-auto text-p-base-medium"
+							:loading="checkingOut"
+							:disabled="!hasGateway"
 							@click="generatePaymentLink()"
 						>
 							{{
@@ -219,45 +233,58 @@
 							}}
 						</Button>
 					</div>
+					<p v-if="!hasGateway" class="mt-2 text-sm text-ink-red-4">
+						{{
+							__(
+								'No payment gateway is configured. Please contact the administrator.'
+							)
+						}}
+					</p>
 				</div>
 			</div>
 		</div>
+		<LoadError
+			v-else-if="access.error"
+			:error="access.error"
+			@retry="accessCall.mutate()"
+		/>
 		<div v-else-if="access.data?.message">
 			<NotPermitted
 				:text="access.data.message"
-				:buttonLabel="type == 'course' ? 'Checkout Course' : 'Checkout Batch'"
-				:buttonLink="
-					type == 'course'
-						? getLmsRoute(`courses/${name}`)
-						: getLmsRoute(`batches/${name}`)
+				:buttonLabel="
+					type == 'batch' ? __('Checkout Batch') : __('Checkout Course')
 				"
-			/>
-		</div>
-		<div v-else-if="!user.data?.name">
-			<NotPermitted
-				:text="__('Please login to access this page.')"
-				:buttonLink="`/login?redirect-to=${getLmsRoute(
-					`billing/${type}/${name}`
-				)}`"
+				:buttonLink="
+					type == 'batch'
+						? getLmsRoute(`batches/${name}`)
+						: getLmsRoute(`courses/${name}`)
+				"
 			/>
 		</div>
 	</PageBody>
 </template>
 <script setup>
 import {
+	Alert,
 	Button,
 	Combobox,
-	createResource,
 	FormControl,
 	usePageMeta,
 	toast,
 } from 'frappe-ui'
 import { reactive, inject, onMounted, computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useFrappeGetCall, useFrappePostCall, useFrappeMutation } from '@/data'
+
+import { studentViewMode } from '@/composables/useStudentView'
 import PageHeader from '@/components/Layouts/pages/PageHeader.vue'
 import PageBody from '@/components/Layouts/pages/PageBody.vue'
 import { sessionStore } from '../stores/session'
 import Link from '@/components/Controls/Link.vue'
+import LoadError from '@/components/LoadError.vue'
 import NotPermitted from '@/components/NotPermitted.vue'
+import SkeletonLoader from '@/components/SkeletonLoader.vue'
+import { useLoadingAnnouncement } from '@/utils/a11y'
 import { useTelemetry } from '@framework/ui/telemetry/index'
 import { getLmsRoute } from '@/utils/basePath'
 import {
@@ -274,10 +301,10 @@ const { brand } = sessionStore()
 const showConsentWarning = ref(false)
 const { capture } = useTelemetry()
 
+// Asked once, on mount, and only by a signed-in user.
+const accessWanted = ref(false)
 onMounted(() => {
-	if (user.data?.name) {
-		access.submit()
-	}
+	if (user.data?.name) accessWanted.value = true
 })
 
 const props = defineProps({
@@ -291,33 +318,66 @@ const props = defineProps({
 	},
 })
 
-const access = createResource({
-	url: 'lms.lms.api.validate_billing_access',
-	params: {
-		billing_type: props.type,
-		name: props.name,
-	},
-	onSuccess(data) {
-		Object.assign(fieldMeta, data.billing_field_meta || {})
-		setBillingDetails(data.address)
-		orderSummary.submit()
-	},
+const paymentForLabel = computed(() => {
+	if (props.type == 'batch') return __('Payment for batch:')
+	if (props.type == 'certificate') return __('Payment for certificate:')
+	return __('Payment for course:')
 })
 
-const orderSummary = createResource({
-	url: 'lms.lms.utils.get_order_summary',
-	makeParams(values) {
-		return {
-			doctype: props.type == 'batch' ? 'LMS Batch' : 'LMS Course',
-			docname: props.name,
-			country: billingDetails.country,
-			coupon: couponCode(),
-		}
-	},
-	onError(err) {
-		showError(err)
-	},
+const accessCall = useFrappeGetCall(
+	() =>
+		accessWanted.value
+			? 'lms.lms.doctype.lms_payment.lms_payment.get_billing_details'
+			: null,
+	{ kind: props.type, name: props.name },
+	undefined,
+	{
+		onSuccess({ message: data }) {
+			Object.assign(fieldMeta, data.billing_field_meta || {})
+			// A refetch after a refused checkout keeps what the buyer typed.
+			if (!('country' in billingDetails)) setBillingDetails(data.address)
+			// Read off the answer: onSuccess runs before `access.data` holds it.
+			if (data.access || (data.can_preview && previewRequested.value))
+				loadOrderSummary()
+		},
+	}
+)
+const access = reactive({
+	data: computed(() => accessCall.data.value?.message),
+	error: accessCall.error,
 })
+
+// The params the summary was last asked for; each ask sets them anew.
+const summaryParams = ref(null)
+const orderSummaryCall = useFrappeGetCall(
+	() =>
+		summaryParams.value
+			? 'lms.lms.doctype.lms_payment.lms_payment.get_order_summary'
+			: null,
+	() => summaryParams.value,
+	undefined,
+	{
+		onError: (err) => {
+			showError(err)
+			// A coupon the server no longer accepts is dropped, so the page prices without it.
+			if (couponCode()) removeCoupon()
+		},
+	}
+)
+const orderSummary = reactive({
+	data: computed(() => orderSummaryCall.data.value?.message),
+	error: orderSummaryCall.error,
+})
+
+const loadOrderSummary = () => {
+	// A GET sends null as the text "null", so leave out what is not set.
+	const params = { kind: props.type, name: props.name }
+	if (billingDetails.country) params.country = billingDetails.country
+	if (couponCode()) params.coupon = couponCode()
+	if (JSON.stringify(params) === JSON.stringify(summaryParams.value))
+		orderSummaryCall.mutate()
+	else summaryParams.value = params
+}
 
 const appliedCoupon = ref(null)
 const couponCode = () => appliedCoupon.value?.trim().toUpperCase() || null
@@ -352,36 +412,65 @@ const normalizeState = () => {
 	if (canonical) billingDetails.state = canonical
 }
 
-const paymentLink = createResource({
-	url: 'lms.lms.payments.get_payment_link',
-	makeParams(values) {
-		let data = {
-			doctype: props.type == 'batch' ? 'LMS Batch' : 'LMS Course',
-			docname: props.name,
-			address: billingDetails,
-			payment_for_certificate: props.type == 'certificate',
-			coupon_code: couponCode(),
-			country: billingDetails.country,
+const { call: checkout, loading: checkingOut } = useFrappePostCall(
+	'lms.lms.doctype.lms_payment.lms_payment.checkout'
+)
+
+// An instructor previewing the course as a learner: show the real checkout,
+// but finish by enrolling them in student view instead of taking payment.
+const route = useRoute()
+const router = useRouter()
+const previewRequested = computed(
+	() =>
+		props.type === 'course' && Boolean(studentViewMode(route.query.studentView))
+)
+const isPreview = computed(
+	() => previewRequested.value && Boolean(access.data?.can_preview)
+)
+
+const canCheckout = computed(
+	() => Boolean(access.data?.access) || isPreview.value
+)
+
+const hasGateway = computed(
+	() =>
+		isPreview.value || isZeroAmount.value || Boolean(access.data?.has_gateway)
+)
+
+const checkoutMutation = useFrappeMutation({
+	run: checkout,
+	validate() {
+		if (!billingDetails.source && fieldMeta.source?.reqd) {
+			return __('Please let us know where you heard about us from.')
 		}
-		return data
+		if (!billingDetails.member_consent) {
+			showConsentWarning.value = true
+			return __('Please provide your consent to proceed with the payment.')
+		}
+		return validateAddress()
 	},
 })
 
 const generatePaymentLink = () => {
-	paymentLink.submit(
-		{},
+	if (isPreview.value) {
+		router.push({
+			name: 'CourseDetail',
+			params: { courseName: props.name },
+			query: { studentView: 1 },
+		})
+		return
+	}
+	if (checkingOut.value) return
+	checkoutMutation.run(
 		{
-			validate() {
-				if (!billingDetails.source && fieldMeta.source?.reqd) {
-					return __('Please let us know where you heard about us from.')
-				}
-				if (!billingDetails.member_consent) {
-					showConsentWarning.value = true
-					return __('Please provide your consent to proceed with the payment.')
-				}
-				return validateAddress()
-			},
-			onSuccess(data) {
+			kind: props.type,
+			name: props.name,
+			address: billingDetails,
+			coupon: couponCode(),
+			expected_total: orderSummary.data?.total_amount,
+		},
+		{
+			onSuccess({ message: data }) {
 				if (typeof data !== 'string' || !data) {
 					toast.error(
 						__('Could not start the payment. Please contact the administrator.')
@@ -393,6 +482,7 @@ const generatePaymentLink = () => {
 			},
 			onError(err) {
 				showError(err)
+				accessCall.mutate()
 			},
 		}
 	)
@@ -403,12 +493,12 @@ function applyCouponCode() {
 		toast.error(__('Please enter a coupon code'))
 		return
 	}
-	orderSummary.reload()
+	loadOrderSummary()
 }
 
 function removeCoupon() {
 	appliedCoupon.value = null
-	orderSummary.reload()
+	loadOrderSummary()
 }
 
 const validateAddress = () => {
@@ -452,6 +542,18 @@ const validateAddress = () => {
 
 // A validation failure arrives as an Error; handing that to toast.error renders
 // an empty toast, which is why a rejected checkout looked like a dead button.
+// Access is asked first and the order summary only once it is granted.
+const isPending = computed(() => {
+	if (!user.data?.name) return false
+	if (!access.data) return !access.error
+	return canCheckout.value && !orderSummary.data && !orderSummary.error
+})
+
+const loadingAnnouncement = useLoadingAnnouncement(
+	() => isPending.value,
+	() => ''
+)
+
 const showError = (err) => {
 	toast.error(err.messages?.[0] || err.message || err)
 }
@@ -459,7 +561,7 @@ const showError = (err) => {
 const changeCurrency = (country) => {
 	billingDetails.country = country
 	normalizeState()
-	orderSummary.reload()
+	loadOrderSummary()
 }
 
 const isZeroAmount = computed(() => {

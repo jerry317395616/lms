@@ -1,10 +1,22 @@
 <template>
-	<div class="w-[90%] lg:w-[75%] mx-auto mt-5">
-		<h2 class="text-ink-gray-9 text-lg-semibold mb-5">
+	<div class="mx-auto mt-5 flex w-[90%] flex-1 flex-col lg:w-[75%]">
+		<span class="sr-only" role="status">{{ loadingAnnouncement }}</span>
+		<CardGridSkeleton
+			v-if="!announcements && communications.isValidating"
+			heading
+			:count="2"
+			:lines="3"
+			columns=""
+			:empty="canAnnounce && !hasStudents"
+		/>
+		<h2
+			v-if="announcements?.length"
+			class="text-ink-gray-9 text-lg-semibold mb-5"
+		>
 			{{ __('Announcements') }}
 		</h2>
-		<ul v-if="communications.data?.length" class="list-none">
-			<li v-for="comm in communications.data" :key="comm.name">
+		<ul v-if="announcements?.length" class="list-none">
+			<li v-for="comm in announcements" :key="comm.name">
 				<div class="mb-8">
 					<div class="flex items-center justify-between mb-2">
 						<div class="flex items-center">
@@ -24,14 +36,67 @@
 				</div>
 			</li>
 		</ul>
-		<div v-else class="text-ink-gray-7 leading-5">
-			{{ __('No announcements have been made yet for this batch') }}
-		</div>
+		<EmptyStateLayout
+			v-else-if="announcements && canAnnounce && !hasStudents"
+			name="Announcements"
+			icon="lucide-users"
+			width="lg"
+			:title="__('No one to announce to yet')"
+			:description="
+				__(
+					'Announcements reach everyone enrolled in this batch. Enroll students first, then send them updates like a schedule change or a class reminder.'
+				)
+			"
+		>
+			<Button
+				variant="subtle"
+				:label="__('Enroll Students')"
+				@click="enrollStudents"
+			>
+				<template #prefix>
+					<span class="lucide-plus size-4" />
+				</template>
+			</Button>
+		</EmptyStateLayout>
+		<EmptyStateLayout
+			v-else-if="announcements"
+			name="Announcements"
+			icon="lucide-mail"
+			width="lg"
+			:title="__('No announcements yet')"
+			:description="
+				canAnnounce
+					? __(
+							'Send everyone in this batch a message, like a schedule change or a reminder before a live class.'
+					  )
+					: __('Messages from your instructors about this batch show up here.')
+			"
+		>
+			<Button
+				v-if="canAnnounce"
+				variant="subtle"
+				:label="__('Make Announcement')"
+				@click="
+					openBatchForm(router, 'NewAnnouncement', batch.data.name, route.hash)
+				"
+			>
+				<template #prefix>
+					<span class="lucide-send size-4" />
+				</template>
+			</Button>
+		</EmptyStateLayout>
 	</div>
 </template>
 <script setup>
-import { createResource, Avatar } from 'frappe-ui'
+import { Avatar, Button } from 'frappe-ui'
+import { computed, reactive } from 'vue'
+import { useFrappeGetCall } from '@/data'
+import { useRoute, useRouter } from 'vue-router'
 import { timeAgo } from '@/utils'
+import EmptyStateLayout from '@/components/Layouts/EmptyStateLayout.vue'
+import CardGridSkeleton from '@/components/Skeletons/CardGridSkeleton.vue'
+import { useLoadingAnnouncement } from '@/utils/a11y'
+import { openBatchForm } from '@/composables/useBatchForms'
 
 const props = defineProps({
 	batch: {
@@ -40,16 +105,36 @@ const props = defineProps({
 	},
 })
 
-const communications = createResource({
-	url: 'lms.lms.api.get_announcements',
-	makeParams(value) {
-		return {
-			batch: props.batch.data?.name,
-		}
-	},
-	auto: true,
-	cache: ['announcement', props.batch],
-})
+const router = useRouter()
+const route = useRoute()
+
+// Same people as the header's Make Announcement button.
+const canAnnounce = computed(
+	() =>
+		!window.read_only_mode && Boolean(props.batch.data?.can_change_instructors)
+)
+
+const hasStudents = computed(() => Boolean(props.batch.data?.student_count))
+
+// Students are enrolled from the dashboard, so open the form over that tab.
+function enrollStudents() {
+	openBatchForm(router, 'NewBatchStudent', props.batch.data.name, '#dashboard')
+}
+
+const communications = reactive(
+	useFrappeGetCall(
+		'lms.lms.batches.announcements.get_announcements',
+		() => ({ batch: props.batch.data?.name }),
+		undefined,
+		{ persist: true }
+	)
+)
+const announcements = computed(() => communications.data?.message)
+
+const loadingAnnouncement = useLoadingAnnouncement(
+	() => !announcements.value && communications.isValidating,
+	() => __('Announcements loaded')
+)
 </script>
 <style>
 .prose-sm p {

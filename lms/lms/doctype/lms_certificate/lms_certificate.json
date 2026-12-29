@@ -35,7 +35,9 @@
    "fieldtype": "Link",
    "in_standard_filter": 1,
    "label": "Course",
-   "options": "LMS Course"
+   "options": "LMS Course",
+   "search_index": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "expiry_date",
@@ -48,7 +50,9 @@
    "in_standard_filter": 1,
    "label": "Member",
    "options": "User",
-   "reqd": 1
+   "permlevel": 1,
+   "reqd": 1,
+   "set_only_once": 1
   },
   {
    "fetch_from": "member.full_name",
@@ -64,7 +68,9 @@
    "fieldtype": "Link",
    "in_standard_filter": 1,
    "label": "Batch",
-   "options": "LMS Batch"
+   "options": "LMS Batch",
+   "search_index": 1,
+   "set_only_once": 1
   },
   {
    "default": "0",
@@ -94,7 +100,9 @@
    "fieldname": "evaluator",
    "fieldtype": "Link",
    "label": "Evaluator",
-   "options": "Course Evaluator"
+   "options": "User",
+   "permlevel": 1,
+   "search_index": 1
   },
   {
    "fetch_from": "evaluator.full_name",
@@ -123,7 +131,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-02-20 17:32:34.580862",
+ "modified": "2026-12-18 10:46:16.099285",
  "modified_by": "sayali@frappe.io",
  "module": "LMS",
  "name": "LMS Certificate",
@@ -144,7 +152,6 @@
   {
    "create": 1,
    "delete": 1,
-   "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
@@ -156,35 +163,48 @@
   {
    "create": 1,
    "delete": 1,
-   "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Batch Evaluator",
+   "role": "LMS Evaluator",
    "share": 1,
    "write": 1
   },
   {
    "create": 1,
    "delete": 1,
-   "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Course Creator",
+   "role": "LMS Instructor",
    "share": 1,
    "write": 1
   },
   {
-   "email": 1,
-   "export": 1,
-   "print": 1,
+   "permlevel": 1,
    "read": 1,
-   "report": 1,
-   "role": "LMS Student",
-   "share": 1
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "Moderator",
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "LMS Evaluator",
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "LMS Instructor",
+   "write": 1
   }
  ],
  "row_format": "Dynamic",

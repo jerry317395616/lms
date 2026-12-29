@@ -2,7 +2,6 @@
 	<component
 		:is="tag"
 		:type="tag === 'button' ? 'button' : undefined"
-		:aria-label="tag === 'button' ? label : undefined"
 		:href="safeUrl(href)"
 		:target="opensInNewTab ? '_blank' : undefined"
 		:rel="opensInNewTab ? 'noopener noreferrer' : undefined"
@@ -32,7 +31,7 @@
 		/>
 		<span
 			v-else-if="tag !== 'div' && chevron"
-			class="lucide-chevron-right size-4.5 shrink-0 text-ink-gray-5"
+			class="lucide-chevron-right size-4.5 shrink-0 text-ink-gray-5 rtl:rotate-180"
 			aria-hidden="true"
 		/>
 	</component>

@@ -3,14 +3,25 @@
 		:breadcrumbs="breadcrumbs"
 		:rows="rows"
 		:total-count="memberCount"
-		:loading="participants.list.loading"
-		:has-next-page="participants.hasNextPage"
+		:loading="participantsLoading"
+		:has-next-page="hasNextPage"
 		row-key="key"
 		v-model:page-length="pageLength"
-		empty-name="Certified Members"
+		:empty-name="__('Certified Members')"
 		empty-icon="lucide-badge-check"
-		@load-more="participants.next()"
+		:empty-title="emptyState?.title"
+		:empty-description="emptyState?.description"
+		@load-more="loadMoreParticipants"
 	>
+		<template v-if="emptyState" #empty-actions>
+			<EmptyStateActions
+				list="certified_participants"
+				:create-label="__('New Course')"
+				docs="https://docs.frappe.io/learning/issue-a-certificate"
+				@create="newCourseFromEmptyState"
+			/>
+		</template>
+
 		<template #actions>
 			<Button :route="{ name: 'Courses', query: { certification: true } }">
 				<template #prefix>
@@ -20,7 +31,9 @@
 			</Button>
 		</template>
 
-		<template #name> {{ memberCount }} {{ __('Certified Members') }} </template>
+		<template #name>
+			{{ __('{0} Certified Members').format(memberCount) }}
+		</template>
 
 		<template #filters>
 			<FormControl
@@ -34,9 +47,9 @@
 				</template>
 			</FormControl>
 			<ClearableCombobox
-				v-if="categories.data?.length"
+				v-if="categoryOptions.length"
 				v-model="currentCategory"
-				:options="categories.data.filter((c) => c.value)"
+				:options="categoryOptions.filter((c) => c.value)"
 				:placeholder="__('Category')"
 				:ariaLabel="__('Category')"
 				@update:modelValue="updateParticipants()"
@@ -53,6 +66,10 @@
 			/>
 		</template>
 
+		<template #card-skeleton>
+			<CardSkeleton image :lines="1" />
+		</template>
+
 		<template #card="{ row }">
 			<component
 				:is="row.username ? 'router-link' : 'div'"
@@ -62,16 +79,14 @@
 					row.username ? 'cursor-pointer hover:border-outline-gray-3' : ''
 				"
 			>
-				<div class="flex items-center gap-x-4">
+				<div class="flex items-center gap-x-4 mb-4">
 					<UserAvatar :user="row" size="2xl" />
 					<div class="flex flex-col">
 						<div class="line-clamp-1 font-semibold">
 							{{ row.full_name }}
 						</div>
-						<div class="mb-4 line-clamp-1 text-sm leading-5">
-							{{
-								row.headline || 'Joined ' + serverTime(row.creation).fromNow()
-							}}
+						<div v-if="row.headline" class="line-clamp-1 text-sm leading-5">
+							{{ row.headline }}
 						</div>
 					</div>
 				</div>
@@ -81,11 +96,10 @@
 							<template #prefix>
 								<span class="lucide-graduation-cap size-3" />
 							</template>
-							{{ row.certificate_count }}
 							{{
 								row.certificate_count > 1
-									? __('certificates')
-									: __('certificate')
+									? __('{0} certificates').format(row.certificate_count)
+									: __('1 certificate')
 							}}
 						</Badge>
 					</div>
@@ -99,23 +113,19 @@
 	</ListPage>
 </template>
 <script setup>
-import {
-	Badge,
-	Button,
-	call,
-	createListResource,
-	FormControl,
-	usePageMeta,
-} from 'frappe-ui'
+import { Badge, Button, FormControl, usePageMeta } from 'frappe-ui'
+import { useFrappe, useFrappeGetCall, useFrappeInfiniteCall } from '@/data'
 import ClearableCombobox from '@/components/Controls/ClearableCombobox.vue'
 import ToggleFilter from '@/components/Controls/ToggleFilter.vue'
 import { computed, inject, onMounted, ref, watch } from 'vue'
 import { sessionStore } from '../stores/session'
 import { useRouter } from 'vue-router'
+import { setFormSource } from '@/composables/formTracking'
 import UserAvatar from '@/components/UserAvatar.vue'
 import ListPage from '@/components/Layouts/pages/ListPage.vue'
+import EmptyStateActions from '@/components/EmptyStateActions.vue'
 import { profileRoute } from '@/utils/routes'
-import { serverTime } from '@/utils/dayjs'
+import CardSkeleton from '@/components/Skeletons/CardSkeleton.vue'
 
 const filters = ref({})
 const currentCategory = ref('')
@@ -128,23 +138,43 @@ const dayjs = inject('$dayjs')
 const user = inject('$user')
 const router = useRouter()
 
-onMounted(() => {
-	if (!user.data) {
-		router.push({ name: 'Courses' })
-		return
+// Learners keep the default wording and the Get Certified button above.
+const emptyState = computed(() => {
+	if (window.read_only_mode || !user.data?.can_create_course) return null
+	return {
+		title: __('No one is certified yet'),
+		description: __(
+			'Learners who finish a course with a certificate show up here. Add one to a course to begin.'
+		),
 	}
+})
+
+function newCourseFromEmptyState() {
+	setFormSource('empty_state')
+	router.push({ name: 'NewCourse' })
+}
+
+onMounted(() => {
 	setFiltersFromQuery()
 	updateParticipants()
 	// TextInput emits on input and change; watched after query hydration to avoid a refetch.
 	watch(nameFilter, () => updateParticipants())
 })
 
-const participants = createListResource({
-	doctype: 'LMS Certificate',
-	url: 'lms.lms.api.get_certified_participants',
-	start: 0,
-	pageLength: 24,
-	cache: ['certified_participants'],
+// Set by updateParticipants; null until the query params are read on mount.
+const query = ref(null)
+const pageLength = ref(24)
+const {
+	rows: participants,
+	isFetching: participantsLoading,
+	hasMore: hasNextPage,
+	loadMore: loadMoreParticipants,
+} = useFrappeInfiniteCall({
+	method: 'lms.lms.certificates.directory.get_certified_participants',
+	params: () => query.value,
+	pageLength,
+	persist: true,
+	post: true,
 })
 
 // get_certified_participants pops `member`, so no row carries a `name` and
@@ -152,28 +182,21 @@ const participants = createListResource({
 // unique on User, but Frappe leaves it blank when it collides, so fall back to
 // the position to keep the keys distinct.
 const rows = computed(() =>
-	(participants.data || []).map((participant, index) => ({
+	participants.value.map((participant, index) => ({
 		...participant,
 		key: participant.username ? `u:${participant.username}` : `i:${index}`,
 	}))
 )
 
-const pageLength = computed({
-	get: () => participants.pageLength,
-	set: (value) => {
-		// reload() keeps the already-loaded row count when start > 0, so the new
-		// page size would be ignored after a Load More unless paging resets too.
-		participants.update({ pageLength: value, start: 0 })
-		participants.reload()
-	},
-})
-
+const { call } = useFrappe()
 const getMemberCount = () => {
-	call('lms.lms.api.get_count_of_certified_members', {
-		filters: filters.value,
-	}).then((data) => {
-		memberCount.value = data
-	})
+	call
+		.post('lms.lms.certificates.directory.get_count_of_certified_members', {
+			filters: filters.value,
+		})
+		.then(({ message }) => {
+			memberCount.value = message
+		})
 }
 
 const setOpenToWork = (value) => {
@@ -186,15 +209,18 @@ const setHiring = (value) => {
 	updateParticipants()
 }
 
-const categories = createListResource({
-	doctype: 'LMS Certificate',
-	url: 'lms.lms.api.get_certification_categories',
-	cache: ['certification_categories'],
-	auto: user.data ? true : false,
-	transform(data) {
-		data.unshift({ label: __(' '), value: ' ' })
-		return data
-	},
+const categories = useFrappeGetCall(
+	() =>
+		user.data
+			? 'lms.lms.certificates.directory.get_certification_categories'
+			: null,
+	undefined,
+	undefined,
+	{ persist: true }
+)
+const categoryOptions = computed(() => {
+	const rows = categories.data.value?.message
+	return rows ? [{ label: __(' '), value: ' ' }, ...rows] : []
 })
 
 const updateParticipants = () => {
@@ -202,15 +228,12 @@ const updateParticipants = () => {
 	getMemberCount()
 	setQueryParams()
 
-	participants.update({
-		filters: filters.value,
-	})
-	participants.reload()
+	query.value = { filters: filters.value }
 }
 
 const updateFilters = () => {
 	filters.value = {
-		...(currentCategory.value.trim('') && {
+		...(currentCategory.value?.trim() && {
 			category: currentCategory.value,
 		}),
 		...(nameFilter.value && {
@@ -244,7 +267,9 @@ const setQueryParams = () => {
 	history.replaceState(
 		{},
 		'',
-		`${location.pathname}${queries.size > 0 ? `?${queries.toString()}` : ''}`
+		`${location.pathname}${queries.size > 0 ? `?${queries.toString()}` : ''}${
+			location.hash
+		}`
 	)
 }
 

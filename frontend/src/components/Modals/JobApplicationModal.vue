@@ -1,11 +1,11 @@
 <template>
 	<Dialog
 		v-model:open="show"
-		title="Apply for this job"
+		:title="__('Apply for this job')"
 		size="lg"
 		:actions="[
 			{
-				label: 'Submit',
+				label: __('Submit'),
 				variant: 'solid',
 				onClick: ({ close }) => submitResume(close),
 			},
@@ -21,7 +21,7 @@
 					}}
 				</p>
 				<div v-if="!resume">
-					<FileUploader
+					<ChunkedFileUploader
 						:fileTypes="['.pdf']"
 						:validateFile="validateFile"
 						:private="true"
@@ -49,7 +49,7 @@
 								</Button>
 							</div>
 						</template>
-					</FileUploader>
+					</ChunkedFileUploader>
 				</div>
 				<div v-else class="flex items-center">
 					<div class="border rounded-5 p-2 me-2">
@@ -69,14 +69,15 @@
 	</Dialog>
 </template>
 <script setup>
-import { Dialog, FileUploader, Button, createResource, toast } from 'frappe-ui'
-import { ref, inject } from 'vue'
+import { Dialog, Button, toast } from 'frappe-ui'
+import ChunkedFileUploader from '@/components/Controls/ChunkedFileUploader.vue'
+import { useFrappePostCall, useFrappeMutation } from '@/data'
+import { ref } from 'vue'
 import { getFileSize } from '@/utils/'
-import { resourceErrorMessage, submitResource } from '@/utils/resource'
+import { resourceErrorMessage } from '@/utils/resource'
 
 const resume = ref(null)
 const show = defineModel()
-const user = inject('$user')
 const application = defineModel('application')
 
 const props = defineProps({
@@ -93,38 +94,26 @@ const validateFile = (file) => {
 	}
 }
 
-const jobApplication = createResource({
-	url: 'frappe.client.insert',
-	makeParams(values) {
-		return {
-			doc: {
-				doctype: 'LMS Job Application',
-				user: user.data?.name,
-				resume: resume.value?.file_url,
-				job: props.job,
-			},
+const { call: apply } = useFrappePostCall(
+	'lms.job.doctype.lms_job_application.lms_job_application.apply'
+)
+
+const applicationSend = useFrappeMutation({
+	run: () => apply({ job: props.job, resume: resume.value?.file_url }),
+	validate() {
+		if (!resume.value) {
+			return __('Please upload your resume')
 		}
+	},
+	onSuccess() {
+		toast.success(__('Your application has been submitted successfully'))
+		application.value.mutate()
+	},
+	onError(err) {
+		toast.error(resourceErrorMessage(err))
 	},
 })
 
 const submitResume = (close) =>
-	submitResource(
-		jobApplication,
-		{},
-		{
-			validate() {
-				if (!resume.value) {
-					return __('Please upload your resume')
-				}
-			},
-			onSuccess() {
-				toast.success(__('Your application has been submitted successfully'))
-				application.value.reload()
-				close()
-			},
-			onError(err) {
-				toast.error(resourceErrorMessage(err))
-			},
-		}
-	)
+	applicationSend.run(undefined, { onSuccess: () => close() })
 </script>

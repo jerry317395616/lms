@@ -1,7 +1,7 @@
 <template>
 	<div class="">
 		<h1 class="sr-only">
-			{{ jobName == 'new' ? __('New Job') : jobDetails.doc?.job_title }}
+			{{ jobName == 'new' ? __('New Job') : savedJob?.job_title }}
 		</h1>
 		<PageHeader :breadcrumbs="breadcrumbs">
 			<template #actions>
@@ -12,18 +12,21 @@
 					<HeaderButton
 						:label="__('Save')"
 						variant="solid"
+						:loading="isSaving"
 						@click="saveJob()"
 					/>
 				</ShortcutTooltip>
 			</template>
 		</PageHeader>
-		<div class="">
-			<div class="grid grid-cols-1 gap-5 px-5 lg:grid-cols-[70%,30%]">
+		<span class="sr-only" role="status">{{ loadingAnnouncement }}</span>
+		<SkeletonLoader v-if="isPending" variant="form" />
+		<div v-else class="">
+			<div class="grid grid-cols-1 gap-5 px-5 @4xl:grid-cols-[70%,30%]">
 				<div class="space-y-5 pt-5">
 					<h2 class="text-ink-gray-9 font-semibold">
 						{{ __('Job Details') }}
 					</h2>
-					<div class="grid grid-cols-1 gap-5 sm:grid-cols-3">
+					<div class="grid grid-cols-1 gap-5 @lg:grid-cols-3">
 						<FormControl
 							v-model="job.job_title"
 							:label="__('Title')"
@@ -34,6 +37,7 @@
 							:label="__('Type')"
 							type="select"
 							:options="jobTypes"
+							:placeholder="__('Select option')"
 							:required="true"
 						/>
 						<FormControl
@@ -41,6 +45,7 @@
 							:label="__('Work Mode')"
 							type="select"
 							:options="workModes"
+							:placeholder="__('Select option')"
 							:required="true"
 						/>
 					</div>
@@ -62,16 +67,17 @@
 					</div>
 				</div>
 				<div class="border-t lg:border-s lg:border-t-0 lg:h-[93vh]">
-					<div v-if="jobName != 'new'" class="p-5 space-y-5 border-b">
+					<div v-if="jobName != 'new'" class="py-5 lg:p-5 space-y-5 border-b">
 						<FormControl
 							v-model="job.status"
 							:label="__('Status')"
 							type="select"
 							:options="jobStatuses"
+							:placeholder="__('Select option')"
 							:required="true"
 						/>
 					</div>
-					<div class="p-5 space-y-5 border-b">
+					<div class="py-5 lg:p-5 space-y-5 border-b">
 						<h2 class="text-ink-gray-9 font-semibold">
 							{{ __('Location') }}
 						</h2>
@@ -87,7 +93,7 @@
 							:required="true"
 						/>
 					</div>
-					<div class="p-5 space-y-5">
+					<div class="py-5 lg:p-5 space-y-5">
 						<h2 class="text-ink-gray-9 font-semibold">
 							{{ __('Company Details') }}
 						</h2>
@@ -120,14 +126,8 @@
 	</div>
 </template>
 <script setup>
-import {
-	Badge,
-	call,
-	FormControl,
-	createDocumentResource,
-	usePageMeta,
-	toast,
-} from 'frappe-ui'
+import { Badge, FormControl, usePageMeta, toast } from 'frappe-ui'
+import { useFrappeGetCall, useFrappePostCall, useFrappeMutation } from '@/data'
 import { computed, inject, onMounted, reactive, ref, useId, watch } from 'vue'
 import { sessionStore } from '@/stores/session'
 import { useRouter } from 'vue-router'
@@ -144,7 +144,9 @@ import {
 } from '@/composables/useKeyboardShortcuts'
 import RichTextEditor from '@/components/RichTextEditor.vue'
 import { InputLabel } from 'frappe-ui/experimental'
-import { submitResource } from '@/utils/resource'
+
+import { useLoadingAnnouncement } from '@/utils/a11y'
+import SkeletonLoader from '@/components/SkeletonLoader.vue'
 
 const user = inject('$user')
 const router = useRouter()
@@ -167,8 +169,6 @@ onMounted(() => {
 			name: 'Jobs',
 		})
 	}
-
-	if (props.jobName != 'new') jobDetails.reload()
 })
 
 useKeyboardShortcuts({
@@ -190,31 +190,31 @@ const job = reactive({
 	company_logo: '',
 })
 
-const jobDetails = createDocumentResource({
-	doctype: 'Job Opportunity',
-	name: props.jobName != 'new' ? props.jobName : undefined,
-	onError(err) {
-		toast.error(err.messages?.[0] || err)
-		console.error(err)
-	},
-	auto: props.jobName != 'new',
-})
-
-watch(
-	() => jobDetails?.doc,
-	() => {
-		if (!jobDetails.doc) return
-		if (jobDetails.doc.owner != user.data?.name && !user.data?.is_moderator) {
-			router.push({
-				name: 'Jobs',
-			})
-		}
-
-		if (jobDetails.doc) {
-			Object.assign(job, jobDetails.doc)
-			originalJobData.value = JSON.parse(JSON.stringify(jobDetails.doc))
-		}
+// Answers only the job's poster or a Moderator; anyone else goes back to Jobs.
+const jobDetails = useFrappeGetCall(
+	props.jobName != 'new'
+		? 'lms.job.doctype.job_opportunity.job_opportunity.get_job_form'
+		: null,
+	{ job: props.jobName },
+	undefined,
+	{
+		onError(err) {
+			toast.error(err.messages?.[0] || err)
+			router.push({ name: 'Jobs' })
+		},
 	}
+)
+const savedJob = computed(() => jobDetails.data.value?.message)
+
+// The form edits a copy; the fetched job stays as the server sent it.
+watch(
+	savedJob,
+	(data) => {
+		if (!data) return
+		Object.assign(job, data)
+		originalJobData.value = JSON.parse(JSON.stringify(data))
+	},
+	{ immediate: true }
 )
 
 watch(
@@ -227,53 +227,35 @@ watch(
 	{ deep: true }
 )
 
+const isPending = jobDetails.isLoading
+
+const loadingAnnouncement = useLoadingAnnouncement(
+	() => jobDetails.isValidating.value,
+	() => (savedJob.value ? __('Job loaded') : '')
+)
+
+const { call: saveJobOpportunity, loading: isSaving } = useFrappePostCall(
+	'lms.job.doctype.job_opportunity.job_opportunity.save_job_opportunity'
+)
+
+const JOB = 'lms.job.doctype.job_opportunity.job_opportunity'
+const saveJobOpportunityMutation = useFrappeMutation({
+	run: saveJobOpportunity,
+	refreshes: [
+		[`${JOB}.get_job_opportunities`],
+		[`${JOB}.get_job_opportunities_count`],
+		[`${JOB}.get_job_details`],
+	],
+})
+
 const saveJob = () => {
+	if (isSaving.value) return
 	validateJobFields()
-	if (jobDetails?.doc) {
-		editJobDetails()
-	} else {
-		createNewJob()
-	}
-}
-
-const createNewJob = () => {
-	call('frappe.client.insert', {
-		doc: {
-			doctype: 'Job Opportunity',
-			company_logo: job.company_logo,
-			...job,
-		},
-	})
-		.then((data) => {
-			router.push({
-				name: 'JobDetail',
-				params: {
-					job: data.name,
-				},
-			})
-		})
-		.catch((err) => {
-			toast.error(err.messages?.[0] || err)
-			console.error(err)
-		})
-}
-
-const editJobDetails = () => {
-	submitResource(
-		jobDetails.setValue,
+	return saveJobOpportunityMutation.run(
+		{ job: props.jobName, details: { ...job } },
 		{
-			company_logo: job.company_logo,
-			...job,
-		},
-		{
-			onSuccess(data) {
-				jobDetails.reload()
-				router.push({
-					name: 'JobDetail',
-					params: {
-						job: props.jobName,
-					},
-				})
+			onSuccess({ message: name }) {
+				router.push({ name: 'JobDetail', params: { job: name } })
 			},
 			onError(err) {
 				toast.error(err.messages?.[0] || err)
@@ -322,7 +304,7 @@ const breadcrumbs = computed(() => {
 			route: { name: 'Jobs' },
 		},
 		{
-			label: props.jobName == 'new' ? __('New Job') : jobDetails.doc?.job_title,
+			label: props.jobName == 'new' ? __('New Job') : savedJob.value?.job_title,
 			route:
 				props.jobName == 'new'
 					? {}
@@ -334,7 +316,7 @@ const breadcrumbs = computed(() => {
 
 usePageMeta(() => {
 	return {
-		title: props.jobName == 'new' ? __('New Job') : jobDetails.doc?.job_title,
+		title: props.jobName == 'new' ? __('New Job') : savedJob.value?.job_title,
 		icon: brand.favicon,
 	}
 })

@@ -7,7 +7,7 @@
 		<AssessmentCardHeader :icon="icon" :title="label" preview />
 		<div class="space-y-4 p-3.5">
 			<Skeleton class="h-5 w-1/3 rounded-4" />
-			<div v-if="kind == 'quiz'" class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+			<div v-if="kind == 'quiz'" class="grid grid-cols-2 gap-2 @lg:grid-cols-4">
 				<Skeleton v-for="i in 4" :key="i" class="h-14 rounded-6" />
 			</div>
 			<template v-else>
@@ -64,7 +64,9 @@
 			:subtitle="details.doc.title"
 			preview
 		/>
-		<div class="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
+		<div
+			class="grid grid-cols-1 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]"
+		>
 			<div
 				class="min-w-0 space-y-2 border-b border-outline-gray-1 p-3.5 md:border-b-0 md:border-e"
 			>
@@ -118,7 +120,7 @@
 			<Button variant="solid" size="sm" disabled>{{ __('Run code') }}</Button>
 		</AssessmentCardHeader>
 		<div
-			class="grid grid-cols-1 md:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]"
+			class="grid grid-cols-1 @2xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]"
 		>
 			<div
 				class="min-w-0 space-y-2 border-b border-outline-gray-1 p-3.5 md:border-b-0 md:border-e"
@@ -149,7 +151,8 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Badge, Button, call, FormControl, Skeleton } from 'frappe-ui'
+import { Badge, Button, FormControl, Skeleton } from 'frappe-ui'
+import { useFrappe } from '@/data'
 import AssessmentCard from '@/components/Assessment/AssessmentCard.vue'
 import AssessmentCardHeader from '@/components/Assessment/AssessmentCardHeader.vue'
 import AssignmentUploadPrompt from '@/components/Assessment/AssignmentUploadPrompt.vue'
@@ -173,7 +176,7 @@ type Details =
 
 const props = defineProps<{ kind: PreviewKind; name: string }>()
 
-const uploadTypes = ['PDF', 'Image', 'Document']
+const uploadTypes = ['PDF', 'Image', 'Document', 'Audio']
 
 const icon = {
 	quiz: 'lucide-circle-help',
@@ -186,6 +189,10 @@ const label = {
 	assignment: __('Assignment'),
 	exercise: __('Programming Exercise'),
 }[props.kind]
+
+const { call } = useFrappe()
+const post = <T>(method: string, params: Record<string, unknown>) =>
+	call.post<{ message: T }>(method, params).then((body) => body.message)
 
 const loading = ref(true)
 const details = ref<Details | null>(null)
@@ -216,14 +223,14 @@ const quizSummary = computed(() => {
 // output) are never requested.
 const fetchDetails = async (): Promise<Details | null> => {
 	if (props.kind == 'quiz') {
-		const doc = await call<QuizDetails>('frappe.client.get', {
+		const doc = await post<QuizDetails>('frappe.client.get', {
 			doctype: 'LMS Quiz',
 			name: props.name,
 		})
 		return doc ? { kind: 'quiz', doc } : null
 	}
 	if (props.kind == 'assignment') {
-		const doc = await call<AssignmentSummary | null>(
+		const doc = await post<AssignmentSummary | null>(
 			'frappe.client.get_value',
 			{
 				doctype: 'LMS Assignment',
@@ -233,7 +240,7 @@ const fetchDetails = async (): Promise<Details | null> => {
 		)
 		return doc ? { kind: 'assignment', doc } : null
 	}
-	const doc = await call<ExerciseSummary | null>('frappe.client.get_value', {
+	const doc = await post<ExerciseSummary | null>('frappe.client.get_value', {
 		doctype: 'LMS Programming Exercise',
 		filters: { name: props.name },
 		fieldname: ['title', 'problem_statement', 'language'],

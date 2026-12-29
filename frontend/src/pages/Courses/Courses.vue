@@ -1,28 +1,44 @@
 <template>
 	<ListPage
 		:breadcrumbs="breadcrumbs"
-		:title="__('All Courses')"
-		:rows="courses.data || []"
-		:loading="courses.list.loading || reloading"
+		:rows="courses"
+		:loading="coursesLoading"
 		:total-count="courseCount"
-		:has-next-page="courses.hasNextPage"
-		v-model:page-length="pageLength"
-		empty-name="Courses"
+		:has-next-page="hasNextPage"
+		:page-length="pageLength"
+		@update:page-length="choosePageLength"
+		:empty-name="__('Courses')"
 		empty-icon="lucide-book-open"
+		:empty-title="emptyState?.title"
+		:empty-description="emptyState?.description"
 		:search-query="title"
-		:filtered="Boolean(currentCategory || certification)"
-		@load-more="courses.next()"
+		:filtered="Boolean(currentCategory || activeFilterCount)"
+		@load-more="loadMoreCourses"
 		@clear-filters="clearFilters"
 	>
+		<template v-if="emptyState" #empty-actions>
+			<EmptyStateActions
+				list="courses"
+				:tab="currentTab"
+				:create-label="__('New Course')"
+				docs="https://docs.frappe.io/learning/create-a-course"
+				@create="newCourseFromEmptyState"
+			/>
+		</template>
+
 		<template #actions>
 			<div v-if="canCreateCourse()" class="flex items-center gap-2">
 				<Dropdown
+					v-if="canImportData(user, 'LMS Course')"
 					align="end"
 					side="bottom"
 					:options="importMenu"
 					@update:open="(open) => open && capture('course_import_menu_opened')"
 				>
-					<Button variant="subtle">
+					<Button variant="outline">
+						<template #prefix>
+							<span class="lucide-upload size-4" />
+						</template>
 						{{ __('Import') }}
 					</Button>
 				</Dropdown>
@@ -30,42 +46,70 @@
 					<template #prefix>
 						<span class="lucide-plus size-4" />
 					</template>
-					{{ __('New Course') }}
+					{{ __('New course') }}
 				</Button>
 			</div>
 		</template>
 
-		<template #filters>
-			<TabButtons
-				:options="courseTabs"
-				v-model="currentTab"
-				class="!w-fit shrink-0"
-			/>
-			<FormControl
-				v-model="title"
-				:placeholder="__('Search')"
-				:aria-label="__('Search')"
-				type="text"
+		<template #toolbar>
+			<ListToolbar
+				v-model:search="title"
+				v-model:tab="currentTab"
+				v-model:showFilters="showFilters"
+				:searchLabel="__('Search courses')"
+				:tabs="courseTabs"
+				:activeFilterCount="activeFilterCount"
+				@clear="clearFilters"
 			>
-				<template #prefix>
-					<span class="lucide-search size-4 text-ink-gray-5" />
+				<template #filters>
+					<Dropdown v-slot="{ open }" :options="sortMenu">
+						<Button variant="subtle" data-testid="sort-button">
+							<template #prefix>
+								<span class="lucide-arrow-down-up size-4" />
+							</template>
+							{{ sortLabel }}
+							<template #suffix>
+								<MenuChevron :open="open" />
+							</template>
+						</Button>
+					</Dropdown>
+					<FilterSelect
+						v-model="price"
+						:label="__('Price')"
+						icon="lucide-tag"
+						:options="priceOptions"
+					/>
+					<FilterSelect
+						v-model="certification"
+						data-testid="certification-chip"
+						:label="__('Certification')"
+						icon="lucide-circle-check"
+						:empty-value="false"
+					/>
+					<FilterSelect
+						v-model="rating"
+						:label="__('Rating')"
+						icon="lucide-star"
+						:options="ratingOptions"
+					/>
 				</template>
-			</FormControl>
-			<ClearableCombobox
-				v-if="categories.data?.length"
-				v-model="currentCategory"
-				:options="categories.data.filter((c) => c.value)"
-				:placeholder="__('Category')"
-				:ariaLabel="__('Category')"
-				@update:modelValue="updateCourses()"
-			/>
-			<ToggleFilter
-				:modelValue="certification"
-				:label="__('Certification')"
-				:mobileLabel="__('Certification available')"
-				:tooltip="__('Only show courses that offer a certificate')"
-				@update:modelValue="setCertification"
-			/>
+				<SkeletonText
+					v-if="categories.loading && !categories.data"
+					text="text-p-sm py-1.5"
+					width="w-2/3"
+					class="motion-safe:animate-pulse"
+					aria-hidden="true"
+				/>
+				<CategoryChips
+					v-else-if="categoryOptions.length"
+					v-model="currentCategory"
+					:options="categoryOptions"
+				/>
+			</ListToolbar>
+		</template>
+
+		<template #card-skeleton>
+			<CardSkeleton image :lines="4" footer />
 		</template>
 
 		<template #card="{ row }">
@@ -74,54 +118,122 @@
 				:to="{ name: 'CourseDetail', params: { courseName: row.name } }"
 			/>
 		</template>
+
+		<template #after>
+			<section
+				v-if="currentTab === 'live' && upcomingLoading"
+				class="px-5 pb-5 motion-safe:animate-pulse"
+				aria-hidden="true"
+				data-testid="coming-soon-skeleton"
+			>
+				<SkeletonText
+					text="text-lg-semibold"
+					width="w-32"
+					class="mb-3 w-32"
+					strong
+				/>
+				<div
+					class="grid grid-cols-1 @2xl:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-4 gap-5"
+				>
+					<CardSkeleton v-for="i in 4" :key="i" image :lines="4" footer />
+				</div>
+			</section>
+			<section
+				v-else-if="currentTab === 'live' && upcomingCourses?.length"
+				class="px-5 pb-5"
+				data-testid="coming-soon"
+			>
+				<h2 class="mb-3 text-lg-semibold text-ink-gray-9">
+					{{ __('Coming soon') }}
+				</h2>
+				<div
+					class="grid grid-cols-1 @2xl:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-4 gap-5"
+				>
+					<CourseCard
+						v-for="course in upcomingCourses"
+						:key="course.name"
+						:course="course"
+						:to="{ name: 'CourseDetail', params: { courseName: course.name } }"
+					/>
+				</div>
+			</section>
+		</template>
 	</ListPage>
 
 	<router-view />
 </template>
 <script setup>
-import {
-	Button,
-	createListResource,
-	createResource,
-	Dropdown,
-	FormControl,
-	TabButtons,
-	usePageMeta,
-} from 'frappe-ui'
-import ClearableCombobox from '@/components/Controls/ClearableCombobox.vue'
-import ToggleFilter from '@/components/Controls/ToggleFilter.vue'
+import CategoryChips from '@/components/CategoryChips.vue'
+import { useTabCategories } from '@/composables/useTabCategories'
+import { Button, Dropdown, usePageMeta } from 'frappe-ui'
+import { useFrappeGetCall, useFrappeInfiniteCall } from '@/data'
+import FilterSelect from '@/components/Controls/FilterSelect.vue'
+import MenuChevron from '@/components/Controls/MenuChevron.vue'
+import ListToolbar from '@/components/Controls/ListToolbar.vue'
 import ListPage from '@/components/Layouts/pages/ListPage.vue'
+import EmptyStateActions from '@/components/EmptyStateActions.vue'
 import { computed, inject, onMounted, ref, watch } from 'vue'
 import { sessionStore } from '@/stores/session'
 import { canCreateCourse } from '@/utils'
+import { canImportData } from '@/utils/dataImport'
 import CourseCard from '@/components/CourseCard.vue'
+import CardSkeleton from '@/components/Skeletons/CardSkeleton.vue'
+import SkeletonText from '@/components/Skeletons/SkeletonText.vue'
 import { useRouter } from 'vue-router'
 import { openFormRoute } from '@/composables/useFormRoute'
 import { setFormSource } from '@/composables/formTracking'
+import { useFlowChanges } from '@/composables/useFlowChanges'
 import { useTelemetry } from '@framework/ui/telemetry/index'
 
 const user = inject('$user')
 const dayjs = inject('$dayjs')
-const start = ref(0)
 const currentCategory = ref(null)
 const title = ref('')
 const certification = ref(false)
-
-const setCertification = (value) => {
-	certification.value = value
-	updateCourses()
-}
+const price = ref('')
+const rating = ref('')
+const sort = ref('popular')
 const filters = ref({})
 const currentTab = ref('live')
 const { brand } = sessionStore()
 const router = useRouter()
+const showFilters = ref(false)
+
+const sortOptions = [
+	{ label: __('Most popular'), value: 'popular', orderBy: 'enrollments desc' },
+	{ label: __('Highest rated'), value: 'rating', orderBy: 'rating desc' },
+	{ label: __('Newest'), value: 'newest', orderBy: 'published_on desc' },
+	{ label: __('A to Z'), value: 'title', orderBy: 'title asc' },
+]
+const priceOptions = [
+	{ label: __('Any price'), value: '' },
+	{ label: __('Free'), value: 'free' },
+	{ label: __('Paid'), value: 'paid' },
+]
+// `rating` is a text field; one-decimal strings compare correctly against it.
+const ratingOptions = [
+	{ label: __('Any rating'), value: '' },
+	...['4.5', '4', '3.5'].map((value) => ({
+		label: __('{0} and up').format(value),
+		value,
+	})),
+]
 
 onMounted(() => {
 	setFiltersFromQuery()
+	showFilters.value = Boolean(
+		activeFilterCount.value || sort.value !== 'popular'
+	)
 	updateCourses()
-	// TextInput emits on input and change; watched after query hydration to avoid a refetch.
-	watch(title, updateCourses)
+	// Watched after query hydration so the hydration itself does not refetch.
+	watch(
+		[title, currentCategory, certification, price, rating, sort, currentTab],
+		updateCourses
+	)
 })
+
+const optionValue = (options, value, fallback) =>
+	options.some((option) => option.value === value) ? value : fallback
 
 const setFiltersFromQuery = () => {
 	let queries = new URLSearchParams(location.search)
@@ -129,131 +241,160 @@ const setFiltersFromQuery = () => {
 	currentCategory.value = queries.get('category') || null
 	// `|| false` would keep the raw string, so ?certification=false read as on.
 	certification.value = queries.get('certification') === 'true'
+	price.value = optionValue(priceOptions, queries.get('price'), '')
+	rating.value = optionValue(ratingOptions, queries.get('rating'), '')
+	sort.value = optionValue(sortOptions, queries.get('sort'), 'popular')
 	const tab = queries.get('tab')
 	if (tab) currentTab.value = tab
-	// Compatibility shim: ?newCourse=1 was this page's ad-hoc deep link before
-	// /courses/new existed. BatchCourseModal.vue:27 still emits it, as may
-	// bookmarks and anything outside the SPA, so forward it rather than drop it.
-	// replace(), so the query-param URL is not left behind as an entry the user
-	// can go Back to and re-open the form from.
+	// ?newCourse=1 was the deep link before /courses/new; replace() keeps it out of history.
 	if (queries.get('newCourse') == '1') {
 		router.replace({ name: 'NewCourse' })
 	}
 }
 
-const courses = createListResource({
-	doctype: 'LMS Course',
-	url: 'lms.lms.utils.get_courses',
-	cache: ['courses', user.data?.name],
-	pageLength: 24,
-	start: start.value,
+// The filters and sort of the last updateCourses(); the reads follow it.
+const query = ref(null)
+const pageLength = ref(24)
+
+// Paged by `start`: get_courses caps a page, so a growing limit would stop there.
+const {
+	rows: courses,
+	isFetching: coursesLoading,
+	hasMore: hasNextPage,
+	loadMore: loadMoreCourses,
+	refresh: reloadCourses,
+} = useFrappeInfiniteCall({
+	method: 'lms.lms.catalog.courses.get_courses',
+	params: () =>
+		query.value && {
+			filters: query.value.filters,
+			order_by: query.value.orderBy,
+		},
+	pageLength,
+	persist: true,
+	post: true,
 })
 
 // The tabs filter on `enrolled`, `created` and `live`, which are not fields,
 // so `frappe.client.get_count` cannot answer this; only the endpoint that
 // resolves them can. Without it the footer can say how many rows it has but
 // not how many there are.
-const courseCountResource = createResource({
-	url: 'lms.lms.utils.get_course_count',
-	makeParams: () => ({ filters: filters.value }),
-	onError: (error) => {
-		console.error(error)
-	},
-})
+const countCall = useFrappeGetCall(
+	() => (query.value ? 'lms.lms.catalog.courses.get_course_count' : null),
+	() => ({ filters: query.value.filters }),
+	undefined,
+	{ onError: (error) => console.error(error) },
+	'POST'
+)
+const courseCount = computed(() => countCall.data.value?.message ?? null)
 
-const courseCount = computed(() => courseCountResource.data ?? null)
+// Upcoming courses get their own section under the live ones.
+const upcomingCall = useFrappeGetCall(
+	() =>
+		query.value?.tab === 'live' ? 'lms.lms.catalog.courses.get_courses' : null,
+	() => ({
+		filters: {
+			...fieldFilters(query.value.filters),
+			published: 1,
+			upcoming: 1,
+		},
+		limit_page_length: 12,
+	}),
+	undefined,
+	undefined,
+	'POST'
+)
+const upcomingCourses = computed(() => upcomingCall.data.value?.message)
+const upcomingLoading = computed(
+	() => upcomingCall.isValidating.value && !upcomingCourses.value
+)
 
-const getCourseCount = () => {
-	// Same sequencing hazard as the list: nothing orders the responses, so a
-	// slow count for filters the user has left would overwrite the current one.
-	courseCountResource.abort()
-	courseCountResource.submit()
+const fieldFilters = (from) => {
+	const { category, title, certification, paid_course, rating } = from
+	return Object.fromEntries(
+		Object.entries({
+			category,
+			title,
+			certification,
+			paid_course,
+			rating,
+		}).filter(([, value]) => value !== undefined)
+	)
 }
 
-// `list.loading` goes false mid-request: the aborted fetch's tail resolves
-// after the new reload() has started and clears the flag for it, so the empty
-// state flashes until the reload lands.
-const reloading = ref(false)
-
-const reloadCourses = async () => {
-	reloading.value = true
-	try {
-		await courses.reload()
-	} finally {
-		reloading.value = false
-	}
-}
-
-const pageLength = computed({
-	get: () => courses.pageLength,
-	set: (value) => {
-		// reload() refetches only the rows already loaded when start > 0, so
-		// without rewinding to the first page a bigger page size changes nothing.
-		courses.update({ pageLength: value, start: 0 })
+useFlowChanges({
+	doctypes: ['LMS Course'],
+	reload: () => {
 		reloadCourses()
+		countCall.mutate()
 	},
 })
 
-const categories = createListResource({
-	doctype: 'LMS Category',
-	url: 'lms.lms.utils.get_course_categories',
-	cache: ['course_categories'],
-	auto: true,
-})
+const choosePageLength = (value) => {
+	pageLength.value = value
+}
 
+const { categories, categoryOptions, loadCategories } = useTabCategories(
+	'lms.lms.catalog.courses.get_course_categories',
+	currentCategory
+)
+
+const activeFilterCount = computed(
+	() => [price.value, certification.value, rating.value].filter(Boolean).length
+)
+
+const sortLabel = computed(
+	() => sortOptions.find((option) => option.value === sort.value).label
+)
+
+const sortMenu = computed(() =>
+	sortOptions.map((option) => ({
+		label: option.label,
+		icon: option.value === sort.value ? 'lucide-check' : undefined,
+		onClick: () => (sort.value = option.value),
+	}))
+)
+
+// The watcher refetches once for however many of these change together.
 const clearFilters = () => {
 	currentCategory.value = null
 	certification.value = false
-	// The title watcher reloads on its own; reloading here as well fetches twice.
-	if (title.value) title.value = ''
-	else updateCourses()
+	price.value = ''
+	rating.value = ''
+	title.value = ''
 }
 
 const updateCourses = () => {
 	updateFilters()
-	// createResource keeps no request sequence: every response assigns
-	// `data`, so a slow fetch for filters the user has already left repaints
-	// the list with the wrong courses seconds later. Cancel it first: an
-	// aborted fetch is swallowed and never reaches the list.
-	courses.list.abort()
-	courses.update({
-		filters: filters.value,
-	})
-	reloadCourses()
-	getCourseCount()
+	loadCategories(filters.value)
+	query.value = {
+		filters: { ...filters.value },
+		orderBy: sortOptions.find((option) => option.value === sort.value).orderBy,
+		tab: currentTab.value,
+	}
 }
 
 const updateFilters = () => {
-	updateCategoryFilter()
-	updateTitleFilter()
-	updateCertificationFilter()
+	updateFieldFilters()
 	updateTabFilter()
 	updateStudentFilter()
 	setQueryParams()
 }
 
-const updateCategoryFilter = () => {
-	if (currentCategory.value) {
-		filters.value['category'] = currentCategory.value
-	} else {
-		delete filters.value['category']
-	}
+const setFilter = (key, value) => {
+	if (value === undefined) delete filters.value[key]
+	else filters.value[key] = value
 }
 
-const updateTitleFilter = () => {
-	if (title.value) {
-		filters.value['title'] = ['like', `%${title.value}%`]
-	} else {
-		delete filters.value['title']
-	}
-}
-
-const updateCertificationFilter = () => {
-	if (certification.value) {
-		filters.value['certification'] = 1
-	} else {
-		delete filters.value['certification']
-	}
+const updateFieldFilters = () => {
+	setFilter('category', currentCategory.value || undefined)
+	setFilter('title', title.value ? ['like', `%${title.value}%`] : undefined)
+	setFilter('certification', certification.value ? 1 : undefined)
+	setFilter(
+		'paid_course',
+		price.value ? Number(price.value === 'paid') : undefined
+	)
+	setFilter('rating', rating.value ? ['>=', rating.value] : undefined)
 }
 
 const updateTabFilter = () => {
@@ -262,7 +403,7 @@ const updateTabFilter = () => {
 	delete filters.value['published_on']
 	delete filters.value['upcoming']
 
-	if (currentTab.value == 'enrolled' && user.data?.is_student) {
+	if (currentTab.value == 'enrolled' && !user.data?.can_review_assessments) {
 		filters.value['enrolled'] = 1
 		delete filters.value['published']
 	} else {
@@ -290,7 +431,10 @@ const updateTabFilter = () => {
 }
 
 const updateStudentFilter = () => {
-	if (!user.data || (user.data?.is_student && currentTab.value != 'enrolled')) {
+	if (
+		!user.data ||
+		(!user.data?.can_review_assessments && currentTab.value != 'enrolled')
+	) {
 		filters.value['published'] = 1
 	}
 }
@@ -301,6 +445,9 @@ const setQueryParams = () => {
 		title: title.value,
 		category: currentCategory.value,
 		certification: certification.value,
+		price: price.value,
+		rating: rating.value,
+		sort: sort.value === 'popular' ? '' : sort.value,
 	}
 
 	Object.keys(filterKeys).forEach((key) => {
@@ -321,12 +468,12 @@ const setQueryParams = () => {
 	// in history.state, and that marker only survives a reload through
 	// window.history. `{}` also being truthy means vue-router never re-seeds its
 	// own `position` key after such a reload, so every later pop delta is NaN.
-	history.replaceState(history.state, '', `${location.pathname}${queryString}`)
+	history.replaceState(
+		history.state,
+		'',
+		`${location.pathname}${queryString}${location.hash}`
+	)
 }
-
-watch(currentTab, () => {
-	updateCourses()
-})
 
 const courseTabs = computed(() => {
 	let tabs = [
@@ -339,13 +486,9 @@ const courseTabs = computed(() => {
 			value: 'upcoming',
 		},
 	]
-	if (
-		user.data?.is_moderator ||
-		user.data?.is_instructor ||
-		user.data?.is_evaluator
-	) {
+	if (user.data?.can_create_course) {
+		tabs.push({ label: __('Drafts'), value: 'unpublished' })
 		tabs.push({ label: __('Created'), value: 'created' })
-		tabs.push({ label: __('Unpublished'), value: 'unpublished' })
 	} else if (user.data) {
 		tabs.push({ label: __('Enrolled'), value: 'enrolled' })
 	}
@@ -354,11 +497,52 @@ const courseTabs = computed(() => {
 
 const { capture } = useTelemetry()
 
-// openFormRoute, not a bare router.push: it stamps the history entry so the
-// form's own close() pops it instead of replacing.
 const openNewCourse = () => {
 	setFormSource('header_button')
-	openFormRoute(router, { name: 'NewCourse' })
+	router.push({ name: 'NewCourse' })
+}
+
+// What lands in this list and how to start it, for the person who would fill it;
+// learners keep the default wording.
+const emptyState = computed(() => {
+	if (!canCreateCourse()) return null
+	switch (currentTab.value) {
+		case 'live':
+			return {
+				title: __('Publish your first course'),
+				description: __(
+					'Turn what you know into lessons, quizzes and a certificate people can take at their own pace.'
+				),
+			}
+		case 'upcoming':
+			return {
+				title: __('No upcoming courses'),
+				description: __(
+					'Courses marked as upcoming show up here, so learners can see what is coming next.'
+				),
+			}
+		case 'created':
+			return {
+				title: __('No courses created by you'),
+				description: __(
+					'Courses you create or teach show up here, for your team, students or customers.'
+				),
+			}
+		case 'unpublished':
+			return {
+				title: __('No unpublished courses'),
+				description: __(
+					'New courses wait here while you build them. Publish one when it is ready.'
+				),
+			}
+		default:
+			return null
+	}
+})
+
+function newCourseFromEmptyState() {
+	setFormSource('empty_state')
+	router.push({ name: 'NewCourse' })
 }
 
 const importMenu = computed(() => [
@@ -369,15 +553,20 @@ const importMenu = computed(() => [
 			capture('course_import_clicked', { via: 'spreadsheet' })
 			router.push({ name: 'NewDataImport', params: { doctype: 'LMS Course' } })
 		},
+		condition: () => canImportData(user, 'LMS Course'),
 	},
-	{
-		label: __('Import via ZIP'),
-		icon: 'lucide-folder-plus',
-		onClick() {
-			capture('course_import_clicked', { via: 'zip' })
-			openFormRoute(router, { name: 'CourseImport' })
-		},
-	},
+	...(user.data?.can_manage_settings
+		? [
+				{
+					label: __('Import via ZIP'),
+					icon: 'lucide-folder-plus',
+					onClick() {
+						capture('course_import_clicked', { via: 'zip' })
+						openFormRoute(router, { name: 'CourseImport' })
+					},
+				},
+		  ]
+		: []),
 ])
 
 const breadcrumbs = computed(() => [

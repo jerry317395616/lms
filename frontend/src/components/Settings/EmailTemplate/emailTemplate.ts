@@ -46,11 +46,26 @@ const columns: SettingsListColumn[] = [
 // Matching rows keeps the swap from moving anything below it.
 const CONTENT_ROWS = 8
 
+// Checked before Save, which renames before it writes: an empty Subject or
+// Content would otherwise fail the write after the rename had moved the record.
+// Spaces alone count as empty: a blank name is no rename target, so Save would
+// report success with the old name still in place.
+const isBlank = (value: unknown) => !String(value ?? '').trim()
+
+const validateTemplate = (doc: SettingsListRow): string => {
+	if (isBlank(doc.name)) return __('Name is required')
+	if (isBlank(doc.subject)) return __('Subject is required')
+	if (isBlank(doc.use_html ? doc.response_html : doc.response))
+		return __('Content is required')
+	return ''
+}
+
 const form = recordForm({
 	doctype: DOCTYPE,
 	renameField: 'name',
 	newTitle: () => __('New Email Template'),
 	recordTitle: (row) => templateLabel(row) || __('Email Template'),
+	validate: validateTemplate,
 	// Name, Subject and Content are all bare fullWidth fields with no
 	// description -- flush's usual "one block, no dividers" reads as dead air
 	// between them here, not a single grouped thing.
@@ -60,28 +75,29 @@ const form = recordForm({
 			fields: [
 				{
 					name: 'name',
-					label: 'Name',
+					label: __('Name'),
 					type: 'text',
 					fullWidth: true,
 					reqd: true,
 				},
 				{
 					name: 'subject',
-					label: 'Subject',
+					label: __('Subject'),
 					type: 'text',
 					fullWidth: true,
 					reqd: true,
 				},
 				{
 					name: 'use_html',
-					label: 'Use HTML',
+					label: __('Use HTML'),
 					type: 'checkbox',
-					description:
-						'Write the content as raw HTML/Jinja instead of the rich text editor.',
+					description: __(
+						'Write the content as raw HTML/Jinja instead of the rich text editor.'
+					),
 				},
 				{
 					name: 'response',
-					label: 'Content',
+					label: __('Content'),
 					type: 'richtext',
 					rows: CONTENT_ROWS,
 					reqd: true,
@@ -89,7 +105,7 @@ const form = recordForm({
 				},
 				{
 					name: 'response_html',
-					label: 'Content',
+					label: __('Content'),
 					type: 'code',
 					mode: 'htmlmixed',
 					rows: CONTENT_ROWS,

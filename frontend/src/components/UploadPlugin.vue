@@ -1,5 +1,5 @@
 <template>
-	<FileUploader
+	<ChunkedFileUploader
 		:fileTypes="['image/*', 'video/*', 'audio/*', '.pdf']"
 		:private="true"
 		v-bind="attachArgs"
@@ -21,17 +21,20 @@
 				class="mt-1"
 			/>
 		</div>
-	</FileUploader>
+	</ChunkedFileUploader>
 </template>
 <script setup>
-import { Button, ErrorMessage, FileUploader } from 'frappe-ui'
+import { Button, ErrorMessage } from 'frappe-ui'
+import ChunkedFileUploader from '@/components/Controls/ChunkedFileUploader.vue'
 import { nextTick, computed } from 'vue'
+import { AUDIO_EXTENSIONS, isAudioType } from '@/utils/audio'
 
 const AutoOpen = {
 	props: { open: { type: Function, required: true } },
 	async mounted() {
 		await nextTick()
-		this.open()
+		// A pasted link replaces the uploader in the same tick it mounts.
+		if (!this.$.isUnmounted) this.open()
 	},
 	render: () => null,
 }
@@ -69,8 +72,12 @@ const addFile = (file) => {
 
 const validateFile = (file) => {
 	let extension = file.name.split('.').pop().toLowerCase()
-	if (!['jpg', 'jpeg', 'png', 'mp4', 'mov', 'mp3', 'pdf'].includes(extension)) {
-		return __('Only image and video files are allowed.')
+	if (
+		!['jpg', 'jpeg', 'png', 'mp4', 'mov', 'pdf', ...AUDIO_EXTENSIONS].includes(
+			extension
+		)
+	) {
+		return __('Upload an image, video, audio or PDF file.')
 	}
 }
 
@@ -78,7 +85,5 @@ const isVideo = (type) => {
 	return ['mov', 'mp4', 'avi', 'mkv', 'webm'].includes(type.toLowerCase())
 }
 
-const isAudio = (type) => {
-	return ['mp3', 'wav', 'ogg'].includes(type.toLowerCase())
-}
+const isAudio = (type) => isAudioType(type)
 </script>

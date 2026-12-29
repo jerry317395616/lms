@@ -1,5 +1,5 @@
 <template>
-	<div v-if="!forHome || (forHome && upcoming_evals.data?.length)">
+	<div v-if="!forHome || (forHome && upcomingEvaluations?.length)">
 		<div class="flex items-center justify-between mb-4">
 			<div class="text-lg-semibold text-ink-gray-9">
 				{{ __('Upcoming Evaluations') }}
@@ -12,17 +12,11 @@
 			v-if="endDate && !endDateHasPassed"
 			theme="amber"
 			class="mb-4"
-			:description="
-				__('Please make sure to schedule your evaluation before this date.')
+			:title="
+				__('Schedule by {0}').format(dayjs(endDate).format('DD MMM YYYY'))
 			"
-		>
-			<template #title>
-				{{ __('The last day to schedule your evaluations is ') }}
-				<span class="font-medium">
-					{{ dayjs(endDate).format('DD MMMM YYYY') }} </span
-				>.
-			</template>
-		</Alert>
+			:description="__('Evaluations can\'t be scheduled after this date.')"
+		/>
 		<Alert
 			v-else-if="endDateHasPassed"
 			theme="red"
@@ -34,12 +28,14 @@
 				)
 			"
 		/>
-		<div v-if="upcoming_evals.data?.length">
+		<div v-if="upcomingEvaluations?.length">
 			<div
 				class="grid gap-4"
-				:class="forHome ? 'grid-cols-1 md:grid-cols-4' : 'grid-cols-1'"
+				:class="
+					forHome && !stacked ? 'grid-cols-1 @2xl:grid-cols-4' : 'grid-cols-1'
+				"
 			>
-				<div v-for="evl in upcoming_evals.data" :key="evl.name">
+				<div v-for="evl in upcomingEvaluations" :key="evl.name">
 					<div
 						class="border hover:border-outline-gray-3 text-ink-gray-7 rounded-5 p-3"
 					>
@@ -58,7 +54,7 @@
 										},
 									},
 								]"
-								side="left"
+								:side="inlineStartSide()"
 							>
 								<template v-slot="{ open }">
 									<Button variant="ghost" :label="__('Options')">
@@ -117,29 +113,20 @@
 		:endDate="endDate"
 		:courses="courses"
 		v-model="showEvalModal"
-		v-model:reloadEvals="upcoming_evals"
 	/>
 </template>
 <script setup>
-import { inject, ref, getCurrentInstance, computed } from 'vue'
+import { inject, ref, computed } from 'vue'
+import { inlineStartSide } from '@/utils/textDirection'
 import { formatTime } from '@/utils'
 import { formatTimezone } from '@/utils/timezone'
-import {
-	Alert,
-	Button,
-	createListResource,
-	call,
-	Dropdown,
-	toast,
-} from 'frappe-ui'
+import { Alert, Button, dialog, Dropdown, toast } from 'frappe-ui'
+import { useFrappe, useFrappeGetCall } from '@/data'
 import EvaluationModal from '@/components/Modals/EvaluationModal.vue'
 import { openExternal } from '@/utils/openExternal'
 
 const dayjs = inject('$dayjs')
-const user = inject('$user')
 const showEvalModal = ref(false)
-const app = getCurrentInstance()
-const { $dialog } = app.appContext.config.globalProperties
 
 const props = defineProps({
 	batch: {
@@ -158,33 +145,25 @@ const props = defineProps({
 		type: Boolean,
 		default: false,
 	},
+	/** One card per row, for a narrow column. */
+	stacked: {
+		type: Boolean,
+		default: false,
+	},
 })
 
-const upcoming_evals = createListResource({
-	doctype: 'LMS Certificate Request',
-	filters: {
-		course: props.courses?.length
-			? ['in', props.courses.map((course) => course.course)]
-			: undefined,
-		batch_name: props.batch || undefined,
-		status: 'Upcoming',
-		member: user?.data?.name,
-		date: ['>=', dayjs().format('YYYY-MM-DD')],
-	},
-	fields: [
-		'name',
-		'date',
-		'start_time',
-		'timezone',
-		'evaluator_name',
-		'course_title',
-		'member',
-		'member_name',
-		'google_meet_link',
-	],
-	orderBy: 'date',
-	auto: true,
-})
+const { call } = useFrappe()
+const upcoming_evals = useFrappeGetCall(
+	'lms.lms.evaluations.requests.get_upcoming_evaluations',
+	() => ({
+		courses: props.courses?.map((course) => course.course),
+		batch: props.batch || undefined,
+	}),
+	undefined,
+	undefined,
+	'POST'
+)
+const upcomingEvaluations = computed(() => upcoming_evals.data.value?.message)
 
 function openEvalModal() {
 	showEvalModal.value = true
@@ -202,18 +181,18 @@ const evaluationCourses = computed(() => {
 
 const canScheduleEvals = computed(() => {
 	return (
-		upcoming_evals.data?.length != evaluationCourses.value?.length &&
+		upcomingEvaluations.value?.length != evaluationCourses.value?.length &&
 		!props.forHome &&
 		!endDateHasPassed.value
 	)
 })
 
 const endDateHasPassed = computed(() => {
-	return dayjs().isSameOrAfter(dayjs(props.endDate))
+	return dayjs().isAfter(dayjs(props.endDate), 'day')
 })
 
 const cancelEvaluation = (evl) => {
-	$dialog({
+	dialog.confirm({
 		title: __('Confirm Cancellation?'),
 		message: __(
 			'Are you sure you want to cancel this evaluation? This action cannot be undone.'
@@ -224,9 +203,12 @@ const cancelEvaluation = (evl) => {
 				theme: 'red',
 				variant: 'solid',
 				onClick({ close }) {
-					call('lms.lms.api.cancel_evaluation', { evaluation: evl })
+					call
+						.post('lms.lms.evaluations.requests.cancel_evaluation', {
+							request: evl.name,
+						})
 						.then(() => {
-							upcoming_evals.reload()
+							upcoming_evals.mutate()
 							toast.success(__('Evaluation cancelled successfully'))
 						})
 						.catch((err) => {

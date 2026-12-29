@@ -2,7 +2,11 @@ import type { OutlineChapter } from '@/types'
 
 type Chapters = OutlineChapter[] | null | undefined
 
-export function findLessonNameByNumber(
+// On touch, a row starts dragging only after a long press, so a swipe scrolls
+// the outline instead of reordering it. Mouse drags start at once.
+export const outlineDragOptions = { delay: 300, delayOnTouchOnly: true }
+
+function findLessonNameByNumber(
 	chapters: Chapters,
 	number: string
 ): string | null {
@@ -13,7 +17,7 @@ export function findLessonNameByNumber(
 	return null
 }
 
-export function lessonExistsByNumber(
+function lessonExistsByNumber(
 	chapters: Chapters,
 	number: string
 ): boolean {
@@ -22,18 +26,12 @@ export function lessonExistsByNumber(
 	)
 }
 
-export function lessonExistsByName(chapters: Chapters, name: string): boolean {
-	return !!(
-		name && chapters?.some((c) => c.lessons?.some((l) => l.name === name))
-	)
-}
-
 /** The `?editLesson` number of a new, not yet created lesson in a chapter. */
 export function draftLessonNumber(chapterIdx: number | string): string {
 	return `${chapterIdx}-new`
 }
 
-export function findLessonNumberByName(
+function findLessonNumberByName(
 	chapters: Chapters,
 	name: string
 ): string | null {

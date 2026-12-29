@@ -37,7 +37,7 @@ const memberLabel = (row: SettingsListRow): string =>
 export const memberScope = (): Record<string, unknown> => {
 	const { userResource } = usersStore()
 	const user = userResource?.data
-	return user?.is_moderator ? {} : { member: user?.name }
+	return user?.can_manage_all_records ? {} : { member: user?.name }
 }
 
 /**
@@ -48,7 +48,7 @@ export const memberScope = (): Record<string, unknown> => {
 export const canManageGoogleMeet = (): boolean => {
 	const { userResource } = usersStore()
 	const user = userResource?.data
-	return Boolean(user?.is_moderator || user?.is_evaluator)
+	return Boolean(user?.can_review_assessments)
 }
 
 /**
@@ -127,23 +127,25 @@ const form = recordForm({
 			fields: [
 				{
 					name: 'account_name',
-					label: 'Account Name',
+					label: __('Account Name'),
 					type: 'text',
 					reqd: true,
 				},
 				{
 					name: 'member',
-					label: 'Member',
-					description: 'The evaluator whose meetings this account books',
+					label: __('Member'),
+					description: __('The evaluator whose meetings this account books'),
 					type: 'link',
-					doctype: 'Course Evaluator',
+					doctype: 'Evaluator Schedule',
+					query: 'lms.lms.users.search.search_user_ids',
+					titleOnly: true,
 					reqd: true,
 					onCreate: (_value, close) => openSettings('members', close),
 				},
 				{
 					name: 'google_calendar',
-					label: 'Google Calendar',
-					description: 'The calendar this account books its meetings on',
+					label: __('Google Calendar'),
+					description: __('The calendar this account books its meetings on'),
 					type: 'link',
 					doctype: 'Google Calendar',
 					reqd: true,
@@ -186,7 +188,7 @@ export const googleMeetSettingsPage: ListPage = {
 	},
 	columns,
 	searchable: true,
-	empty: { name: 'Google Meet Settings', icon: 'lucide-presentation' },
+	empty: { name: __('Google Meet Settings'), icon: 'lucide-presentation' },
 	create: { detail: form.forNew() },
 	rowDetail: form.forRecord(),
 	requiresGoogleCalendar: true,

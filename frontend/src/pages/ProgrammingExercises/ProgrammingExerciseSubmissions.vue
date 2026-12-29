@@ -1,6 +1,6 @@
 <template>
 	<SubmissionsPage
-		:config="config"
+		:config="isStudent ? studentConfig : config"
 		:locked-filters="lockedFilters"
 		:can-delete="!isStudent"
 	>
@@ -17,7 +17,7 @@
 				v-else-if="column.key === 'status'"
 				:theme="value === 'Passed' ? 'green' : 'red'"
 			>
-				{{ value }}
+				{{ __(value) }}
 			</Badge>
 			<div
 				v-else-if="column.key === 'modified'"
@@ -39,16 +39,12 @@ import { serverTime } from '@/utils/dayjs'
 
 const user = inject<SessionUser>('$user')!
 
-const isStudent = computed<boolean>(
-	() =>
-		!user.data?.is_instructor &&
-		!user.data?.is_moderator &&
-		!user.data?.is_evaluator
-)
+const isStudent = computed<boolean>(() => !user.data?.can_review_assessments)
 
 const lockedFilters = computed<Record<string, string>>(() => {
 	const locked: Record<string, string> = {}
-	if (isStudent.value && user.data?.name) locked.member = user.data.name
+	if (isStudent.value && user.data?.username)
+		locked['member.username'] = user.data.username
 	return locked
 })
 
@@ -91,12 +87,17 @@ const config: SubmissionsConfig = {
 		{
 			key: 'exercise',
 			doctype: 'LMS Programming Exercise',
-			placeholder: 'Filter by Exercise',
+			placeholder: __('Filter by Exercise'),
 		},
-		{ key: 'member', doctype: 'User', placeholder: 'Filter by Member' },
+		{
+			key: 'member.username',
+			doctype: 'User',
+			query: 'lms.lms.users.search.search_users',
+			placeholder: __('Filter by Member'),
+		},
 		{
 			key: 'status',
-			placeholder: 'Filter by Status',
+			placeholder: __('Filter by Status'),
 			options: [
 				{ label: '', value: '' },
 				{ label: __('Passed'), value: 'Passed' },
@@ -124,14 +125,28 @@ const config: SubmissionsConfig = {
 			params: { exerciseID: value },
 		}),
 	},
-	title: 'Submissions',
-	pageTitle: 'Programming Exercise Submissions',
-	emptyName: 'Programming Exercise Submissions',
+	title: __('Submissions'),
+	pageTitle: __('Programming Exercise Submissions'),
+	emptyName: __('Programming Exercise Submissions'),
 	emptyIcon: 'lucide-file-code',
+	emptyTitle: __('No submissions yet'),
+	emptyDescription: __(
+		'Code that learners submit for your programming exercises shows up here, with test results.'
+	),
 	transform: (rows: ListRow[]) =>
 		rows.map((row) => ({
 			...row,
 			modified: serverTime(row.modified as string).fromNow(),
 		})),
+}
+
+// Learners hold no read on submissions; their own come from LMS methods.
+const SUBMISSION_API =
+	'lms.lms.doctype.lms_programming_exercise_submission.lms_programming_exercise_submission'
+const studentConfig: SubmissionsConfig = {
+	...config,
+	filters: config.filters.filter(({ key }) => key !== 'member.username'),
+	listUrl: `${SUBMISSION_API}.get_own_submissions`,
+	countUrl: `${SUBMISSION_API}.get_own_submission_count`,
 }
 </script>

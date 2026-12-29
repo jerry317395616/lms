@@ -23,7 +23,8 @@
 					</div>
 				</div>
 			</div>
-			<div class="divide-y text-base">
+			<ModalLoading v-if="participants.isLoading" />
+			<div v-else class="divide-y text-base">
 				<component
 					:is="participant.member_username ? 'router-link' : 'div'"
 					v-for="participant in participants.data"
@@ -42,19 +43,19 @@
 								{{ participant.member_name }}
 							</div>
 							<div>
-								{{ participant.member }}
+								{{ participant.member_username }}
 							</div>
 						</div>
 					</div>
 
 					<div class="grid grid-cols-3 gap-20 text-end">
 						<div>
-							{{ dayjs(participant.joined_at).format('HH:mm a') }}
+							{{ dayjs(participant.joined_at).format('LT') }}
 						</div>
 						<div>
-							{{ dayjs(participant.left_at).format('HH:mm a') }}
+							{{ dayjs(participant.left_at).format('LT') }}
 						</div>
-						<div>{{ participant.duration }} {{ __('minutes') }}</div>
+						<div>{{ __('{0} minutes').format(participant.duration) }}</div>
 					</div>
 				</component>
 			</div>
@@ -62,37 +63,38 @@
 	</Dialog>
 </template>
 <script setup lang="ts">
-import { Avatar, createListResource, Dialog } from 'frappe-ui'
-import { inject } from 'vue'
+import ModalLoading from '@/components/ModalLoading.vue'
+import { Avatar, Dialog } from 'frappe-ui'
+import { inject, reactive } from 'vue'
 import { profileRoute } from '@/utils/routes'
+import { useFrappeGetDocList } from '@/data'
 
 const show = defineModel()
 const dayjs = inject('$dayjs')
 
 interface LiveClass {
-	name: String
-	title: String
+	name: string
+	title: string
 }
 
 const props = defineProps<{
 	live_class: LiveClass | null
 }>()
 
-const participants = createListResource({
-	doctype: 'LMS Live Class Participant',
-	filters: {
-		live_class: props.live_class?.name,
-	},
-	fields: [
-		'name',
-		'member',
-		'member_name',
-		'member_image',
-		'member_username',
-		'joined_at',
-		'left_at',
-		'duration',
-	],
-	auto: true,
-})
+const participants = reactive(
+	useFrappeGetDocList('LMS Live Class Participant', {
+		filters: [['live_class', '=', props.live_class?.name ?? '']],
+		fields: [
+			'name',
+			'member_name',
+			'member_image',
+			'member_username',
+			'joined_at',
+			'left_at',
+			'duration',
+		],
+		// Everyone who attended, not the default page of 20.
+		limit: 10000,
+	})
+)
 </script>

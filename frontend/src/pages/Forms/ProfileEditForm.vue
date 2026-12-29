@@ -1,27 +1,24 @@
 <template>
-	<FormShell :title="__('Edit Profile')" @close="close">
+	<FormShell
+		:title="__('Edit Profile')"
+		:loading="!refusal && !profileData"
+		:message="refusal"
+		@close="close"
+	>
 		<template #header-action>
 			<Badge v-if="isDirty" theme="amber">
 				{{ __('Not Saved') }}
 			</Badge>
 		</template>
 		<template #default>
-			<div v-if="refusal" class="p-4 text-base text-ink-gray-6">
-				{{ refusal }}
-			</div>
-			<div v-else-if="!profileData" class="p-4 text-base text-ink-gray-6">
-				{{ __('Loading...') }}
-			</div>
 			<div
-				v-else
 				data-testid="profile-fields"
-				class="grid grid-cols-1 gap-6 text-base md:grid-cols-2 md:gap-10"
+				class="grid grid-cols-1 gap-6 text-base @2xl:grid-cols-2 md:gap-10"
 			>
 				<div class="space-y-4">
 					<Uploader
 						v-model="profile.image"
 						:label="__('Profile Image')"
-						:required="false"
 						shape="circle"
 					/>
 					<FormControl
@@ -39,7 +36,11 @@
 					<FormControl
 						v-model="profile.open_to"
 						type="select"
-						:options="[{ label: '', value: '' }, 'Work', 'Hiring']"
+						:options="[
+							{ label: '', value: '' },
+							{ label: __('Work'), value: 'Work' },
+							{ label: __('Hiring'), value: 'Hiring' },
+						]"
 						:label="__('Open to')"
 						:placeholder="__('Looking for new work or hiring talent?')"
 					/>
@@ -53,7 +54,7 @@
 						<RichTextEditor
 							:ariaLabelledby="bioLabelId"
 							:fixedMenu="true"
-							@change="(val) => (profile.bio = val)"
+							@change="setBio"
 							:content="profile.bio"
 							minHeight="280px"
 						/>
@@ -62,20 +63,19 @@
 			</div>
 		</template>
 		<template #actions>
-			<div v-if="!refusal && profileData" class="flex items-center justify-end">
-				<HeaderButton
-					data-testid="profile-save"
-					:label="__('Save')"
-					variant="solid"
-					:loading="updateProfile.loading"
-					@click="saveProfile()"
-				/>
-			</div>
+			<HeaderButton
+				data-testid="profile-save"
+				:label="__('Save')"
+				variant="solid"
+				:loading="saving"
+				@click="saveProfile()"
+			/>
 		</template>
 	</FormShell>
 </template>
 <script setup>
-import { Badge, createResource, FormControl, toast } from 'frappe-ui'
+import { Badge, FormControl, toast } from 'frappe-ui'
+import { useFrappePostCall, useFrappeMutation } from '@/data'
 import { computed, inject, reactive, ref, useId, watch } from 'vue'
 import { InputLabel } from 'frappe-ui/experimental'
 import { useRouter } from 'vue-router'
@@ -86,7 +86,6 @@ import Link from '@/components/Controls/Link.vue'
 import Uploader from '@/components/Controls/Uploader.vue'
 import RichTextEditor from '@/components/RichTextEditor.vue'
 import { useFormRoute } from '@/composables/useFormRoute'
-import { submitResource } from '@/utils/resource'
 
 const props = defineProps({
 	username: {
@@ -145,23 +144,27 @@ const profile = reactive({
 // Every key above is a User fieldname except `image`, which edits `user_image`.
 const serverField = (key) => (key === 'image' ? 'user_image' : key)
 
+const EMPTY_EDITOR_HTML = '<p></p>'
+const setBio = (html) => {
+	profile.bio = html === EMPTY_EDITOR_HTML ? '' : html
+}
+
 const hasLanguageChanged = computed(
 	() => profile.language !== (profileData.value?.language ?? '')
 )
 
-const updateProfile = createResource({
-	url: 'frappe.client.set_value',
-	makeParams() {
-		return {
-			doctype: 'User',
-			name: user.data?.name,
-			fieldname: {
-				user_image: profile.image || null,
-				...profile,
-			},
-		}
-	},
-})
+const { call: setValue, loading: saving } = useFrappePostCall(
+	'frappe.client.set_value'
+)
+const updateProfile = () =>
+	setValue({
+		doctype: 'User',
+		name: user.data?.name,
+		fieldname: {
+			user_image: profile.image || null,
+			...profile,
+		},
+	})
 
 const validateMandatoryFields = () => {
 	const missingFields = []
@@ -176,8 +179,17 @@ const validateMandatoryFields = () => {
 	return missingFields.length
 }
 
+// The profile page, and the user the sidebar and the session show.
+const updateProfileMutation = useFrappeMutation({
+	run: updateProfile,
+	refreshes: [
+		['lms.lms.profile.get_profile_details'],
+		['lms.lms.users.session.get_user_info'],
+	],
+})
+
 const saveProfile = () => {
-	if (refusal.value || !profileData.value) return
+	if (refusal.value || !profileData.value || saving.value) return
 	if (validateMandatoryFields()) return
 
 	// Read before submitting: the computed is live against the parent resource,
@@ -185,31 +197,22 @@ const saveProfile = () => {
 	const languageChanged = hasLanguageChanged.value
 
 	profile.bio = sanitizeOnWrite(profile.bio)
-	submitResource(
-		updateProfile,
-		{},
-		{
-			onSuccess() {
-				// The modal also wrote set_value's raw User doc straight into the
-				// parent resource. Dropped: that resource holds get_profile_details'
-				// payload, and the page behind this one is now visible, so it would
-				// render a half-shaped profile for the tick before the reload lands.
-				props.profile?.reload()
-				toast.success(__('Profile updated successfully'))
-				if (languageChanged) {
-					// A language change only takes effect after the whole SPA reloads,
-					// which is what the modal did. Going through location rather than
-					// the router so the reload lands on the profile, not back here.
-					window.location.href = router.resolve(parent).href
-					return
-				}
-				saveAndReplace(parent)
-			},
-			onError(err) {
-				toast.error(err.messages?.[0] || err)
-			},
-		}
-	)
+	updateProfileMutation.run(undefined, {
+		onSuccess() {
+			toast.success(__('Profile updated successfully'))
+			if (languageChanged) {
+				// A language change only takes effect after the whole SPA reloads,
+				// which is what the modal did. Going through location rather than
+				// the router so the reload lands on the profile, not back here.
+				window.location.href = router.resolve(parent).href
+				return
+			}
+			saveAndReplace(parent)
+		},
+		onError(err) {
+			toast.error(err.messages?.[0] || err)
+		},
+	})
 }
 
 watch(

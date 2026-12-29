@@ -1,14 +1,22 @@
 <template>
-	<FormShell :title="title" size="2xl" @close="close">
+	<FormShell
+		:title="title"
+		size="2xl"
+		:loading="!refusal && loadingProgram"
+		:message="refusal"
+		@close="close"
+	>
+		<template #loading>
+			<span class="sr-only" role="status">{{ loadingAnnouncement }}</span>
+			<CardGridSkeleton
+				heading
+				:count="2"
+				columns="@2xl:grid-cols-2 @4xl:grid-cols-3"
+			/>
+		</template>
 		<template #default>
-			<div v-if="refusal" class="p-4 text-base text-ink-gray-6">
-				{{ refusal }}
-			</div>
-			<div v-else-if="loadingProgram" class="p-4 text-base text-ink-gray-6">
-				{{ __('Loading...') }}
-			</div>
 			<div
-				v-else-if="program.data"
+				v-if="details"
 				data-testid="program-enrollment-summary"
 				class="text-base text-ink-gray-9"
 			>
@@ -16,11 +24,11 @@
 					<span>
 						{{
 							__('This program consists of {0} courses').format(
-								program.data.courses.length
+								details.courses.length
 							)
 						}}
 					</span>
-					<span v-if="program.data.enforce_course_order">
+					<span v-if="details.enforce_course_order">
 						{{
 							__(
 								' designed as a structured learning path to guide your progress. Courses in this program must be taken in order, and each course will unlock as you complete the previous one. '
@@ -43,9 +51,11 @@
 					<div class="text-sm-semibold text-ink-gray-6">
 						{{ __('Courses in this Program') }}
 					</div>
-					<div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2">
+					<div
+						class="grid grid-cols-1 @2xl:grid-cols-2 @4xl:grid-cols-3 gap-4 mt-2"
+					>
 						<div
-							v-for="course in program.data.courses"
+							v-for="course in details.courses"
 							:key="course.name"
 							class="flex flex-col border border-outline-gray-2 p-2 rounded-5 h-full"
 						>
@@ -59,14 +69,16 @@
 								<Tooltip :text="__('Lessons')">
 									<span class="flex items-center gap-x-1">
 										<span class="lucide-book-open size-3" />
-										<span> {{ course.lessons }} {{ __('lessons') }} </span>
+										<span>{{ __('{0} lessons').format(course.lessons) }}</span>
 									</span>
 								</Tooltip>
 
 								<Tooltip :text="__('Enrolled Students')">
 									<span class="flex items-center gap-x-1">
 										<span class="lucide-user size-3" />
-										<span> {{ course.enrollments }} {{ __('students') }} </span>
+										<span>{{
+											__('{0} students').format(course.enrollments)
+										}}</span>
 									</span>
 								</Tooltip>
 							</div>
@@ -83,30 +95,29 @@
 			</div>
 		</template>
 		<template #actions>
-			<div
-				v-if="!refusal && !loadingProgram"
-				class="flex items-center justify-end"
-			>
-				<HeaderButton
-					data-testid="program-enrollment-confirm"
-					:label="__('Save')"
-					variant="solid"
-					:loading="enrollment.loading"
-					@click="enrollInProgram()"
-				/>
-			</div>
+			<HeaderButton
+				data-testid="program-enrollment-confirm"
+				:label="__('Save')"
+				variant="solid"
+				:loading="enrolling"
+				@click="enrollInProgram()"
+			/>
 		</template>
 	</FormShell>
 </template>
 <script setup lang="ts">
-import { createResource, toast, Tooltip, usePageMeta } from 'frappe-ui'
-import type { FrappeResourceError } from 'frappe-ui'
-import { computed, inject, onBeforeUnmount, onMounted } from 'vue'
+import { toast, Tooltip, usePageMeta } from 'frappe-ui'
+import { useFrappeGetCall, useFrappePostCall, useFrappeMutation } from '@/data'
+import type { FrappeError } from '@/data'
+import { computed, inject, onBeforeUnmount, watch } from 'vue'
 import FormShell from '@/components/FormShell.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
+import CardGridSkeleton from '@/components/Skeletons/CardGridSkeleton.vue'
+import { useLoadingAnnouncement } from '@/utils/a11y'
 import HeaderButton from '@/components/HeaderButton.vue'
 import { useFormRoute } from '@/composables/useFormRoute'
 import { sessionStore } from '@/stores/session'
+
 import type { SessionUser } from '@/types'
 
 const props = defineProps<{
@@ -136,66 +147,73 @@ onBeforeUnmount(() => {
 	if (document.title === title) document.title = listTitle
 })
 
-const program = createResource({
-	url: 'lms.lms.utils.get_program_details',
-	makeParams() {
-		return { program_name: props.programName }
-	},
-	auto: false,
-})
-
-// The old `watch(() => props.programName)` fired only on a CHANGE, which never
-// happened for a freshly mounted dialog and would never happen here either:
 // Programs.vue keys its outlet on the program name, so a different program is a
 // different component instance.
-onMounted(() => {
-	program.fetch()
-})
+const program = useFrappeGetCall(
+	'lms.lms.doctype.lms_program.lms_program.get_program_details',
+	{ program_name: props.programName }
+)
+const details = computed(() => program.data.value?.message)
 
-const loadingProgram = computed(() => !program.data && !program.error)
+const loadingProgram = computed(() => !details.value && !program.error.value)
+
+const programPage = {
+	name: 'ProgramDetail',
+	params: { programName: props.programName },
+}
+
+// A member has nothing to confirm: they go on to the program.
+watch(
+	() => details.value?.is_member,
+	(isMember) => {
+		if (isMember) saveAndReplace(programPage)
+	},
+	{ immediate: true }
+)
+
+// The region lives in the loading slot, so only the start is worth saying.
+const loadingAnnouncement = useLoadingAnnouncement(
+	() => loadingProgram.value,
+	() => ''
+)
 
 // There was no v-if on the card that opened this — StudentPrograms only ever
 // showed it under the "Published" tab, and that split is made server-side. So
 // the gate a URL bypasses is the fetch's own: get_program_details throws for a
 // guest when guest access is off, and for an unpublished program the viewer is
-// not a member of (lms/lms/utils.py:2618-2627).
+// not a member of.
 //
-// UX gate, not an authorization boundary — enroll_in_program's own
-// validate_program_enrollment is.
+// UX gate, not an authorization boundary — LMSProgram.enroll_member is.
 const refusal = computed(() => {
 	if (readOnlyMode) return __('This site is in read-only mode.')
 	if (!user.data) return __('Please log in to enroll in this program.')
-	if (program.error)
+	if (program.error.value)
 		return (
-			program.error.messages?.[0] ||
+			program.error.value.messages?.[0] ||
 			__('You are not authorized to enroll in this program.')
 		)
 	return ''
 })
 
-const enrollment = createResource({
-	url: 'lms.lms.utils.enroll_in_program',
-	makeParams() {
-		return { program: props.programName }
-	},
-})
+const { call: enroll, loading: enrolling } = useFrappePostCall(
+	'lms.lms.doctype.lms_program.lms_program.enroll_in_program'
+)
+
+const enrollMutation = useFrappeMutation({ run: enroll })
 
 const enrollInProgram = () => {
-	if (refusal.value) return
-	enrollment.submit(
-		{},
+	if (refusal.value || enrolling.value) return
+	enrollMutation.run(
+		{ program: props.programName },
 		{
 			onSuccess() {
 				toast.success(__('Successfully enrolled in program'))
 				// replace, not push: enrolling moves the student onward to the
 				// program, and Back from there should reach the list rather than a
 				// confirmation page for a program they have already joined.
-				saveAndReplace({
-					name: 'ProgramDetail',
-					params: { programName: props.programName },
-				})
+				saveAndReplace(programPage)
 			},
-			onError(err: FrappeResourceError) {
+			onError(err: FrappeError) {
 				toast.error(
 					__('Failed to enroll in program: {0}').format(err.messages?.[0] ?? '')
 				)

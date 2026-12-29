@@ -1,20 +1,30 @@
 import './index.css'
+import translationPlugin, { loadTranslations } from './translation'
 import { createApp, watch } from 'vue'
 import router from './router'
 import App from './App.vue'
 import { createPinia } from 'pinia'
-import dayjs from '@/utils/dayjs'
-import { createDialog } from '@/utils/dialogs'
-import translationPlugin from './translation'
+import dayjs, { loadDateLocale } from '@/utils/dayjs'
 import { usersStore } from './stores/user'
 import { initSocket } from './socket'
-import { FrappeUI, setConfig, frappeRequest } from 'frappe-ui'
+import { FrappeUI, setConfig, frappeRequest, toast } from 'frappe-ui'
 import { telemetryPlugin } from '@framework/ui/telemetry/index'
 import { registerDirectives } from './directives'
+import { dedupeToasts } from '@/utils/toastDedupe'
+import { dropUnsetGetParams, resourceErrorMessage } from '@/utils/resource'
+import { keepFlowUsableBesideDialogs } from '@/utils/flowBesideDialogs'
+import { routeFlowLinks } from '@/utils/flowLinks'
+import { followFlowChanges } from '@/utils/followFlow'
+import { canEditPrograms } from '@/utils/recordRoutes'
+import { FrappeVue, createFrappe, swrConfig } from '@/data'
 
 let pinia = createPinia()
 let app = createApp(App)
-setConfig('resourceFetcher', frappeRequest)
+setConfig('resourceFetcher', (options) =>
+	frappeRequest(dropUnsetGetParams(options))
+)
+dedupeToasts()
+keepFlowUsableBesideDialogs()
 setConfig('maxFileSize', window.max_file_size)
 
 app.use(FrappeUI)
@@ -23,12 +33,19 @@ app.use(router)
 app.use(translationPlugin)
 registerDirectives(app)
 app.provide('$dayjs', dayjs)
-app.provide('$socket', initSocket())
-app.mount('#app')
+const socket = initSocket()
+app.provide('$socket', socket)
+// A failed save with no onError of its own shows as a toast.
+const onError = (error) => toast.error(resourceErrorMessage(error))
+app.use(FrappeVue, createFrappe({ socket, swrConfig, onError }))
 
-const { userResource, allUsers } = usersStore()
+const { userResource } = usersStore()
 app.provide('$user', userResource)
-app.provide('$allUsers', allUsers)
+const recordRouteContext = () => ({
+	canEditPrograms: canEditPrograms(userResource.data),
+})
+routeFlowLinks(router, recordRouteContext)
+followFlowChanges(router, socket, recordRouteContext)
 
 watch(userResource, () => {
 	if (userResource.data) {
@@ -39,4 +56,7 @@ watch(userResource, () => {
 })
 
 app.config.globalProperties.$user = userResource
-app.config.globalProperties.$dialog = createDialog
+
+Promise.all([loadTranslations(), loadDateLocale()]).finally(() =>
+	app.mount('#app')
+)

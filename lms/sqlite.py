@@ -1,7 +1,6 @@
-from contextlib import suppress
-
 import frappe
-from frappe.search.sqlite_search import SQLiteSearch, SQLiteSearchIndexMissingError
+from frappe.model.document import Document
+from frappe.search.sqlite_search import SQLiteSearch
 from frappe.utils import get_datetime, getdate, nowdate
 
 
@@ -136,16 +135,10 @@ class LearningSearch(SQLiteSearch):
 		"Job Opportunity": JOB_FIELDS,
 	}
 
-	def build_index(self, batch_size=1000, is_continuation=False):
-		try:
-			super().build_index(batch_size=batch_size, is_continuation=is_continuation)
-		except Exception as e:
-			frappe.throw(e)
-
-	def get_search_filters(self):
+	def get_search_filters(self) -> dict:
 		return {}
 
-	def prepare_document(self, doc):
+	def prepare_document(self, doc: Document) -> dict | None:
 		document = super().prepare_document(doc)
 		if not document:
 			return None
@@ -155,7 +148,7 @@ class LearningSearch(SQLiteSearch):
 
 		return document
 
-	def set_modified_date(self, details, doctype, document):
+	def set_modified_date(self, details: Document, doctype: str, document: dict) -> None:
 		modified_value = None
 		if doctype == "LMS Course":
 			modified_value = details.get("published_on")
@@ -174,7 +167,7 @@ class LearningSearch(SQLiteSearch):
 		document["modified"] = modified_value.timestamp()
 
 	@SQLiteSearch.scoring_function
-	def get_doctype_boost(self, row, query, query_words):
+	def get_doctype_boost(self, row: frappe._dict, query: str, query_words: list[str]) -> float:
 		doctype = row["doctype"]
 		if doctype == "LMS Course":
 			if row["published"]:
@@ -185,23 +178,3 @@ class LearningSearch(SQLiteSearch):
 			elif row["published"]:
 				return 1.2
 		return 1.0
-
-
-class LearningSearchIndexMissingError(SQLiteSearchIndexMissingError):
-	pass
-
-
-def build_index():
-	search = LearningSearch()
-	search.build_index()
-
-
-def build_index_in_background():
-	if not frappe.cache().get_value("learning_search_indexing_in_progress"):
-		frappe.enqueue(build_index, queue="long")
-
-
-def build_index_if_not_exists():
-	search = LearningSearch()
-	if not search.index_exists():
-		build_index()

@@ -1,24 +1,51 @@
 <template>
 	<ListPage
 		:breadcrumbs="breadcrumbs"
-		:title="__('{0} {1} Jobs').format(jobCount.data ?? 0, activeTab)"
-		:rows="jobs.data || []"
-		:total-count="jobCount.data ?? 0"
-		:loading="jobs.list.loading"
-		:has-next-page="jobs.hasNextPage"
+		:rows="rows"
+		:total-count="totalCount"
+		:loading="loading"
+		:has-next-page="hasNextPage"
 		v-model:page-length="pageLength"
-		empty-name="Job Openings"
+		:empty-name="__('Job Openings')"
 		empty-icon="lucide-briefcase"
+		:empty-title="emptyState?.title"
+		:empty-description="emptyState?.description"
 		:search-query="searchQuery"
 		:filtered="Boolean(country || jobType?.trim() || workMode?.trim())"
-		@load-more="jobs.next()"
+		@load-more="loadMore"
 		@clear-filters="clearFilters"
 	>
+		<template #name>
+			<SkeletonText
+				v-if="totalCount == null"
+				text=""
+				width="w-28"
+				class="w-28 motion-safe:animate-pulse"
+				aria-hidden="true"
+				data-testid="count-skeleton"
+			/>
+			<template v-else>
+				{{
+					activeTab === 'Open'
+						? __('{0} Open Jobs').format(totalCount)
+						: __('{0} Closed Jobs').format(totalCount)
+				}}
+			</template>
+		</template>
+
+		<template v-if="emptyState" #empty-actions>
+			<EmptyStateActions
+				list="jobs"
+				:tab="activeTab"
+				:create-label="__('New Job')"
+				:route="{ name: 'JobForm', params: { jobName: 'new' } }"
+				docs="https://docs.frappe.io/learning/job-listing/create-a-job-listing"
+			/>
+		</template>
+
 		<template #actions>
 			<Button
-				v-if="
-					user.data?.name && settings.data?.allow_job_posting && !readOnlyMode
-				"
+				v-if="canPostJob"
 				variant="solid"
 				:route="{
 					name: 'JobForm',
@@ -74,6 +101,10 @@
 			/>
 		</template>
 
+		<template #card-skeleton>
+			<CardSkeleton footer />
+		</template>
+
 		<template #card="{ row }">
 			<router-link
 				:to="{
@@ -87,75 +118,120 @@
 	</ListPage>
 </template>
 <script setup>
-import {
-	Button,
-	call,
-	createListResource,
-	createResource,
-	FormControl,
-	TabButtons,
-	usePageMeta,
-} from 'frappe-ui'
+import { Button, FormControl, TabButtons, usePageMeta } from 'frappe-ui'
+import { useFrappe, useFrappeGetCall } from '@/data'
 import { sessionStore } from '@/stores/session'
 import { useSettings } from '@/stores/settings'
 import { inject, computed, ref, onMounted, watch } from 'vue'
 import JobCard from '@/components/JobCard.vue'
+import CardSkeleton from '@/components/Skeletons/CardSkeleton.vue'
+import SkeletonText from '@/components/Skeletons/SkeletonText.vue'
 import Link from '@/components/Controls/Link.vue'
 import Select from '@/components/Controls/Select.vue'
 import ListPage from '@/components/Layouts/pages/ListPage.vue'
+import EmptyStateActions from '@/components/EmptyStateActions.vue'
 
 const user = inject('$user')
-const jobType = ref(null)
-const workMode = ref(null)
+const savedFilters = history.state?.jobFilters
+const jobType = ref(savedFilters?.type ?? null)
+const workMode = ref(savedFilters?.work_mode ?? null)
 const { brand } = sessionStore()
 const { settings } = useSettings()
-const searchQuery = ref('')
-const country = ref(null)
+const searchQuery = ref(savedFilters?.search ?? '')
+const country = ref(savedFilters?.country ?? null)
 const filters = ref({})
 const orFilters = ref({})
 const closedJobs = ref(0)
-const activeTab = ref('Open')
+const activeTab = ref(savedFilters?.status ?? 'Open')
 const readOnlyMode = window.read_only_mode
 
 onMounted(() => {
 	getClosedJobCount()
-	setFiltersFromURL()
+	if (!savedFilters) setFiltersFromURL()
 	updateJobs()
-})
-
-const isModerator = computed(() => {
-	return user.data?.is_moderator
 })
 
 const getClosedJobCount = () => {
 	if (!user.data?.name) return
 
-	const filters = {
-		status: 'Closed',
-	}
-
-	if (!isModerator.value) {
-		filters.owner = user.data?.name
-	}
-
-	call('frappe.client.get_count', {
-		doctype: 'Job Opportunity',
-		filters: filters,
-	}).then((count) => {
-		closedJobs.value = count
-	})
+	// Answers a non-Moderator for their own closed posts only.
+	call
+		.post(JOB_COUNT, { filters: { status: 'Closed' } })
+		.then(({ message }) => {
+			closedJobs.value = message
+		})
 }
 
-const jobCount = createResource({
-	url: 'lms.lms.api.get_job_opportunities_count',
-	cache: ['jobCount'],
-	makeParams() {
-		return {
-			filters: filters.value,
-			or_filters: orFilters.value,
-		}
-	},
+const JOB_COUNT =
+	'lms.job.doctype.job_opportunity.job_opportunity.get_job_opportunities_count'
+const JOBS =
+	'lms.job.doctype.job_opportunity.job_opportunity.get_job_opportunities'
+const { call } = useFrappe()
+
+// The filters last applied; nothing is fetched before the first updateJobs().
+const query = ref(null)
+const pageLength = ref(24)
+
+// Both POST, as before.
+const jobCount = useFrappeGetCall(
+	() => (query.value ? JOB_COUNT : null),
+	() => query.value ?? undefined,
+	undefined,
+	undefined,
+	'POST'
+)
+const totalCount = computed(() => jobCount.data.value?.message ?? null)
+
+// The first page is cached; Load More appends the pages after it.
+const morePages = ref([])
+const lastPageFull = ref(true)
+const loadingMore = ref(false)
+let pagingRun = 0
+
+const firstPage = useFrappeGetCall(
+	() => (query.value ? JOBS : null),
+	() => ({ ...query.value, start: 0, page_length: pageLength.value }),
+	undefined,
+	{ persist: true },
+	'POST'
+)
+
+const rows = computed(() => [
+	...(firstPage.data.value?.message ?? []),
+	...morePages.value,
+])
+const hasNextPage = computed(() =>
+	morePages.value.length
+		? lastPageFull.value
+		: rows.value.length === pageLength.value
+)
+const loading = computed(
+	() => firstPage.isValidating.value || loadingMore.value
+)
+
+// New filters, a new page length or a refetch start the list over.
+watch([query, pageLength, firstPage.data], () => {
+	pagingRun++
+	morePages.value = []
+	loadingMore.value = false
 })
+
+const loadMore = async () => {
+	const run = ++pagingRun
+	loadingMore.value = true
+	try {
+		const { message } = await call.post(JOBS, {
+			...query.value,
+			start: rows.value.length,
+			page_length: pageLength.value,
+		})
+		if (run !== pagingRun) return
+		morePages.value = [...morePages.value, ...message]
+		lastPageFull.value = message.length === pageLength.value
+	} finally {
+		if (run === pagingRun) loadingMore.value = false
+	}
+}
 
 const setFiltersFromURL = () => {
 	let queries = new URLSearchParams(location.search)
@@ -166,24 +242,6 @@ const setFiltersFromURL = () => {
 		workMode.value = queries.get('work_mode')
 	}
 }
-
-const jobs = createListResource({
-	url: 'lms.lms.api.get_job_opportunities',
-	doctype: 'Job Opportunity',
-	start: 0,
-	cache: ['jobs'],
-	pageLength: 24,
-})
-
-const pageLength = computed({
-	get: () => jobs.pageLength,
-	set: (value) => {
-		// reload() ignores a new pageLength while start > 0: it refetches the
-		// already loaded rows instead, so paging must be reset for it to apply.
-		jobs.update({ pageLength: value, start: 0 })
-		jobs.reload()
-	},
-})
 
 const clearFilters = () => {
 	// Country and search are watched and reload on their own.
@@ -197,12 +255,23 @@ const clearFilters = () => {
 
 const updateJobs = () => {
 	updateFilters()
-	jobs.update({
-		filters: filters.value,
-		orFilters: orFilters.value,
-	})
-	jobs.reload()
-	jobCount.reload()
+	const next = {
+		filters: { ...filters.value },
+		or_filters: { ...orFilters.value },
+	}
+	const same = JSON.stringify(next) === JSON.stringify(query.value)
+	query.value = next
+	if (same) {
+		firstPage.mutate()
+		jobCount.mutate()
+	}
+	history.replaceState(
+		{
+			...history.state,
+			jobFilters: { ...filters.value, search: searchQuery.value },
+		},
+		''
+	)
 }
 
 const updateFilters = () => {
@@ -259,6 +328,35 @@ watch([country, searchQuery], () => {
 	updateJobs()
 })
 
+const canPostJob = computed(
+	() =>
+		user.data?.has_lms_role && settings.data?.allow_job_posting && !readOnlyMode
+)
+
+// What lands in this list and how to start it, for the person who would fill it;
+// learners keep the default wording.
+const emptyState = computed(() => {
+	if (!canPostJob.value) return null
+	switch (activeTab.value) {
+		case 'Open':
+			return {
+				title: __('Post a job'),
+				description: __(
+					'Share openings with the people who learn on your site, from internships to full-time roles.'
+				),
+			}
+		case 'Closed':
+			return {
+				title: __('No closed jobs'),
+				description: __(
+					'Jobs you close move here, so you keep a record of past openings.'
+				),
+			}
+		default:
+			return null
+	}
+})
+
 const tabs = computed(() => {
 	const tabsArray = [
 		{
@@ -267,7 +365,7 @@ const tabs = computed(() => {
 		},
 	]
 
-	if (closedJobs.value) {
+	if (closedJobs.value || activeTab.value === 'Closed') {
 		tabsArray.push({
 			label: __('Closed'),
 			value: 'Closed',

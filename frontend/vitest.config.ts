@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitest/config'
 import type { Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { lucideIconsPlugin } from 'frappe-ui/vite'
@@ -35,8 +36,7 @@ export default defineConfig({
 	// frappe-ui/vite's `barrelImports` plugin only rewrites named imports to deep,
 	// single-component paths for a symlinked/working-copy install (`linkedOnly`
 	// defaults true); tried forcing `linkedOnly: false` to narrow this and it broke
-	// 16/18 tests in ravenRuleEditor.test.ts + GoogleMeetAccountForm.test.ts, because
-	// it rewrites app code's `import { createResource } from 'frappe-ui'` etc. to a
+	// the tests that `vi.mock('frappe-ui')`, because it rewrites app code's `import { createResource } from 'frappe-ui'` etc. to a
 	// deep path *before* those tests' `vi.mock('frappe-ui', ...)` gets a chance to
 	// intercept it. The default (`linkedOnly: true`) is a no-op for this same reason
 	// in reverse (skips rewriting), so it was left out entirely rather than added
@@ -64,16 +64,10 @@ export default defineConfig({
 		environment: 'jsdom',
 		globals: true,
 		include: ['src/tests/**/*.test.{ts,js}'],
-		// Registers v-safe-html the way main.js does, so a component test does
-		// not have to know which components use the directive.
+		// Stubs `__` and registers the directives the way main.js does.
 		setupFiles: ['src/tests/setup.ts'],
-		// Nothing here is slow on its own. Every one of these files passes in
-		// well under a second when run alone. The default 5s is wall-clock
-		// though, and a full run mounts 60-odd suites in parallel, so a handful
-		// of mount-heavy tests lose the race on a loaded machine and fail with a
-		// timeout rather than an assertion. Raising the ceiling costs nothing
-		// when they pass and stops the suite reporting a red that is really the
-		// scheduler.
+		// The default 5s is wall-clock, and the files that mount Quiz.vue or the
+		// command palette can lose that race on a loaded machine.
 		testTimeout: 20000,
 		server: {
 			// frappe-ui ships plain-ESM files with extensionless relative imports
@@ -106,6 +100,15 @@ export default defineConfig({
 		preserveSymlinks: true,
 		alias: {
 			'@': path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'src'),
+			// Same as vite.config.js: the Phone component's imports from the frappe app.
+			'../../../../frappe': path.join(
+				fs.realpathSync(
+					fileURLToPath(
+						new URL('node_modules/@framework/ui', import.meta.url)
+					)
+				),
+				'../frappe'
+			),
 		},
 		// Match vite.config.js so tests load one ProseMirror and CodeMirror/Lezer
 		// like the build.

@@ -8,7 +8,7 @@
 			{{ __('Skip to main content') }}
 		</a>
 		<main
-			class="flex min-h-0 flex-1 flex-col overflow-y-auto focus:outline-none"
+			class="@container flex min-h-0 flex-1 flex-col overflow-y-auto focus:outline-none"
 			id="scrollContainer"
 			tabindex="-1"
 		>
@@ -60,6 +60,7 @@
 	</div>
 </template>
 <script setup>
+import { redirectToLogin } from '@/utils/login'
 // Two browser constraints the markup depends on. The frame is `h-dvh`, not
 // `h-screen`: 100vh is the URL-bar-retracted viewport, so the tab bar would
 // sit below the visible area, and nothing above main scrolls to retract it.
@@ -83,9 +84,8 @@ const settingsStore = useSettings()
 const { sidebarSettings } = settingsStore
 const router = useRouter()
 let { userResource } = usersStore()
-const isModerator = ref(false)
-const isInstructor = ref(false)
-const isEvaluator = ref(false)
+const canCreateProgram = ref(false)
+const canReviewAssessments = ref(false)
 
 const isSignedIn = computed(
 	() => isLoggedIn.value || Boolean(userResource.data)
@@ -114,20 +114,18 @@ const primaryTabs = computed(() =>
 const updateSidebarLinks = () =>
 	ensureMobileNavLinks({
 		isSignedIn: isSignedIn.value,
-		isModerator: isModerator.value,
-		isInstructor: isInstructor.value,
-		isEvaluator: isEvaluator.value,
+		canCreateProgram: canCreateProgram.value,
+		canReviewAssessments: canReviewAssessments.value,
 		hasUserInfo: Boolean(userResource.data),
 	})
 
 watch(
 	userResource,
 	async () => {
-		await userResource.promise
+		await userResource.whenLoaded()
 		if (userResource.data) {
-			isModerator.value = userResource.data.is_moderator
-			isInstructor.value = userResource.data.is_instructor
-			isEvaluator.value = userResource.data.is_evaluator
+			canCreateProgram.value = userResource.data.can_create_program
+			canReviewAssessments.value = userResource.data.can_review_assessments
 		}
 		updateSidebarLinks()
 	},
@@ -150,7 +148,7 @@ let isActive = (tab) => {
 // one exception, leaving the SPA for Frappe's own /login, which vue-router
 // knows nothing about.
 const handleClick = (tab) => {
-	if (tab.label == 'Log in') window.location.href = '/login'
+	if (tab.label == 'Log in') redirectToLogin()
 	else router.push({ name: tab.to })
 }
 </script>

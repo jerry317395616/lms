@@ -1,6 +1,6 @@
 <template>
 	<Button
-		v-if="certification.data && certification.data.certificate"
+		v-if="certification && certification.certificate"
 		@click="downloadCertificate"
 	>
 		<template #prefix>
@@ -10,14 +10,16 @@
 	</Button>
 	<div
 		v-else-if="
-			certification.data &&
-			certification.data.membership &&
-			certification.data.paid_certificate &&
-			user.data?.is_student
+			certification &&
+			certification.membership &&
+			!user.data?.can_review_assessments
 		"
 	>
 		<Button
-			v-if="!certification.data.membership.purchased_certificate"
+			v-if="
+				certification.paid_certificate &&
+				!certification.membership.purchased_certificate
+			"
 			:route="{
 				name: 'Billing',
 				params: {
@@ -28,12 +30,12 @@
 			class="w-full"
 		>
 			<template #prefix>
-				<span class="lucide-graduation-cap size-4" />
+				<span class="lucide-credit-card size-4" />
 			</template>
-			{{ __('Get Certified') }}
+			{{ __('Buy certificate') }}
 		</Button>
 		<Button
-			v-else-if="!certification.data.membership.certificate"
+			v-else-if="certification.can_book_evaluation"
 			:route="{
 				name: 'CourseCertification',
 				params: {
@@ -43,16 +45,17 @@
 			class="w-full"
 		>
 			<template #prefix>
-				<span class="lucide-graduation-cap size-4" />
+				<span class="lucide-calendar-check size-4" />
 			</template>
-			{{ __('Get Certified') }}
+			{{ __('Book evaluation') }}
 		</Button>
 	</div>
 </template>
 <script setup lang="ts">
-import { Button, createResource } from 'frappe-ui'
-import { inject } from 'vue'
-import type { CertificationInfo, Resource, SessionUser } from '@/types'
+import { Button } from 'frappe-ui'
+import { computed, inject } from 'vue'
+import { useFrappeGetCall } from '@/data'
+import type { CertificationInfo, SessionUser } from '@/types'
 import { openExternal } from '@/utils/openExternal'
 
 const user = inject<SessionUser>('$user')!
@@ -61,18 +64,15 @@ const props = defineProps<{
 	courseName: string
 }>()
 
-const certification = createResource({
-	url: 'lms.lms.api.get_certification_details',
-	makeParams() {
-		return {
-			course: props.courseName,
-		}
-	},
-	auto: user.data ? true : false,
-}) as Resource<CertificationInfo | null>
+const certificationCall = useFrappeGetCall<{ message: CertificationInfo }>(
+	() =>
+		user.data ? 'lms.lms.certificates.issuing.get_certification_details' : null,
+	() => ({ course: props.courseName })
+)
+const certification = computed(() => certificationCall.data.value?.message)
 
 const downloadCertificate = () => {
-	const cert = certification.data?.certificate
+	const cert = certification.value?.certificate
 	if (!cert) return
 	openExternal(
 		`/api/method/frappe.utils.print_format.download_pdf?doctype=LMS+Certificate&name=${

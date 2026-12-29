@@ -1,40 +1,51 @@
 <template>
-	<div class="p-5">
-		<Alert
-			v-if="canManageClasses() && !hasProviderAccount()"
-			theme="amber"
-			class="mb-5"
-			:title="__('No conferencing account')"
-			:description="
-				__(
-					'Please select a conferencing provider and add an account to the batch to create live classes.'
-				)
-			"
+	<div class="flex flex-1 flex-col p-5">
+		<span class="sr-only" role="status">{{ loadingAnnouncement }}</span>
+		<CardGridSkeleton
+			v-if="isPending"
+			heading
+			:count="4"
+			:lines="3"
+			columns="@lg:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-4"
+			:empty="needsProvider"
 		/>
+		<template v-if="classes?.length">
+			<Alert
+				v-if="canManageClasses() && !hasProviderAccount()"
+				theme="amber"
+				class="mb-5"
+				:title="__('No conferencing account')"
+				:description="
+					__(
+						'Please select a conferencing provider and add an account to the batch to create live classes.'
+					)
+				"
+			/>
 
-		<div class="flex items-center justify-between">
-			<div class="text-lg-semibold text-ink-gray-9">
-				{{ __('Live Class') }}
+			<div class="flex items-center justify-between">
+				<div class="text-lg-semibold text-ink-gray-9">
+					{{ __('Live Class') }}
+				</div>
+				<Button
+					v-if="canCreateClass()"
+					data-testid="live-class-add"
+					@click="openLiveClassForm"
+				>
+					<template #prefix>
+						<span class="lucide-plus h-4 w-4" />
+					</template>
+					<span>
+						{{ __('Add') }}
+					</span>
+				</Button>
 			</div>
-			<Button
-				v-if="canCreateClass()"
-				data-testid="live-class-add"
-				@click="openLiveClassForm"
-			>
-				<template #prefix>
-					<span class="lucide-plus h-4 w-4" />
-				</template>
-				<span>
-					{{ __('Add') }}
-				</span>
-			</Button>
-		</div>
+		</template>
 		<div
-			v-if="liveClasses.data?.length"
-			class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 mt-5"
+			v-if="classes?.length"
+			class="grid grid-cols-1 @lg:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-4 gap-5 mt-5"
 		>
 			<div
-				v-for="cls in liveClasses.data"
+				v-for="cls in classes"
 				:key="cls.name"
 				class="flex flex-col border rounded-5 h-full text-ink-gray-7 hover:border-outline-gray-3 p-3"
 				:class="{
@@ -62,8 +73,8 @@
 					<div class="flex items-center gap-x-2">
 						<span class="lucide-clock w-4 h-4" />
 						<span>
-							{{ dayjs(getClassStart(cls)).format('hh:mm A') }} -
-							{{ dayjs(getClassEnd(cls)).format('hh:mm A') }}
+							{{ dayjs(getClassStart(cls)).format('LT') }} -
+							{{ dayjs(getClassEnd(cls)).format('LT') }}
 						</span>
 					</div>
 					<div
@@ -87,11 +98,7 @@
 						class="flex items-center gap-x-2 text-ink-gray-9 mt-auto"
 					>
 						<a
-							v-if="
-								user.data?.is_moderator ||
-								user.data?.is_evaluator ||
-								batch.data?.can_manage
-							"
+							v-if="batch.data?.can_manage"
 							:href="safeUrl(startUrl(cls))"
 							v-external
 							class="cursor-pointer inline-flex items-center justify-center gap-2 transition-colors text-ink-gray-8 bg-surface-gray-2 hover:bg-surface-gray-3 active:bg-surface-gray-4 h-7 text-base px-2 rounded-4"
@@ -112,7 +119,7 @@
 					<Tooltip
 						v-else-if="hasClassEnded(cls)"
 						:text="__('This class has ended')"
-						side="right"
+						:side="inlineEndSide()"
 					>
 						<div class="flex items-center gap-x-2 text-ink-amber-5 w-fit">
 							<span class="lucide-info w-4 h-4" />
@@ -124,9 +131,32 @@
 				</div>
 			</div>
 		</div>
-		<div v-else class="text-ink-gray-7 mt-5">
-			{{ __('No live classes scheduled') }}
-		</div>
+		<EmptyStateLayout
+			v-else-if="classes"
+			name="Live Classes"
+			icon="lucide-laptop"
+			width="lg"
+			:title="emptyState.title"
+			:description="emptyState.description"
+		>
+			<Button
+				v-if="canCreateClass()"
+				data-testid="live-class-add"
+				variant="subtle"
+				:label="__('Schedule a Class')"
+				@click="openLiveClassForm"
+			>
+				<template #prefix>
+					<span class="lucide-plus size-4" />
+				</template>
+			</Button>
+			<Button
+				v-else-if="needsProvider"
+				variant="subtle"
+				:label="__('Open Settings')"
+				@click="openSettings"
+			/>
+		</EmptyStateLayout>
 	</div>
 
 	<LiveClassAttendance
@@ -140,19 +170,23 @@
 // modal — but carries nested Start/Join anchors, so it cannot become a
 // <button> without invalid nesting. Reaching it by keyboard needs a dedicated
 // action control, which is a redesign rather than an attribute.
+import { Alert, Button, Tooltip, toast } from 'frappe-ui'
 import {
-	Alert,
-	createListResource,
-	createResource,
-	Button,
-	Tooltip,
-	toast,
-} from 'frappe-ui'
-import { inject, ref } from 'vue'
+	can,
+	useFrappeGetCall,
+	useFrappePostCall,
+	useFrappeMutation,
+} from '@/data'
+
+import { inlineEndSide } from '@/utils/textDirection'
+import { computed, inject, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { formatTime } from '@/utils/'
 import { openBatchForm } from '@/composables/useBatchForms'
 import LiveClassAttendance from '@/components/Modals/LiveClassAttendance.vue'
+import EmptyStateLayout from '@/components/Layouts/EmptyStateLayout.vue'
+import CardGridSkeleton from '@/components/Skeletons/CardGridSkeleton.vue'
+import { useLoadingAnnouncement } from '@/utils/a11y'
 import { safeUrl } from '@/utils/safeUrl'
 
 const user = inject('$user')
@@ -170,49 +204,43 @@ const props = defineProps({
 	},
 })
 
-// The `cache` key is what lets LiveClassForm refresh this list after a create
-// without a prop or a defineModel between them: it looks the instance up by
-// this exact key (getCachedListResource) rather than constructing one, so the
-// options below stay authoritative. Keep the key in step with the form's.
-const liveClasses = createListResource({
-	doctype: 'LMS Live Class',
-	cache: ['liveClasses', props.batch.data?.name],
-	filters: {
-		batch_name: props.batch.data?.name,
-	},
-	fields: [
-		'name',
-		'title',
-		'description',
-		'time',
-		'date',
-		'duration',
-		'attendees',
-		'start_url',
-		'join_url',
-		'owner',
-		'conferencing_provider',
-		'batch_name',
-		'invite_status',
-	],
-	orderBy: 'date',
-	auto: true,
-})
+// LiveClassForm revalidates this key after a create.
+const liveClasses = useFrappeGetCall(
+	'lms.lms.live_classes.classes.get_batch_live_classes',
+	() => ({ filters: { batch_name: props.batch.data?.name } }),
+	undefined,
+	{ persist: true },
+	'POST'
+)
+const classes = computed(() => liveClasses.data.value?.message)
+
+const isPending = computed(
+	() => liveClasses.isValidating.value && !classes.value
+)
+
+const loadingAnnouncement = useLoadingAnnouncement(
+	() => isPending.value,
+	() => __('Classes loaded')
+)
 
 // A class is Failed once Google Calendar has refused its learners' invites on
 // every automatic retry; the hosts get a notification pointing here.
-const retryInvites = createResource({
-	url: 'lms.lms.doctype.lms_live_class.lms_live_class.retry_invites',
-})
+const { call: retryInvites, loading: retrying } = useFrappePostCall(
+	'lms.lms.live_classes.invites.retry_invites'
+)
+const retryingClass = ref(null)
 
-const isRetrying = (cls) =>
-	retryInvites.loading && retryInvites.params?.live_class === cls.name
+const isRetrying = (cls) => retrying.value && retryingClass.value === cls.name
+
+const retryInvitesMutation = useFrappeMutation({ run: retryInvites })
 
 const retryClassInvites = (cls) => {
-	retryInvites.submit(
+	if (retrying.value) return
+	retryingClass.value = cls.name
+	retryInvitesMutation.run(
 		{ live_class: cls.name },
 		{
-			onSuccess(sent) {
+			onSuccess({ message: sent }) {
 				if (!sent) {
 					toast.error(
 						__(
@@ -222,7 +250,7 @@ const retryClassInvites = (cls) => {
 					return
 				}
 				toast.success(__('Invites sent'))
-				liveClasses.reload()
+				liveClasses.mutate()
 			},
 			onError(err) {
 				toast.error(err.messages?.[0] || err)
@@ -247,10 +275,9 @@ const hasProviderAccount = () => {
 }
 
 // Moderators and the batch's instructors: the only users the server lets
-// create a class or retry its invites. isAdmin also takes in every evaluator,
-// who would only get a permission error.
-const canManageClasses = () =>
-	Boolean(user.data?.is_moderator || props.batch.data?.can_schedule_classes)
+// create a class or retry its invites. isAdmin also takes in the batch's
+// evaluators, who would only get a permission error.
+const canManageClasses = () => Boolean(props.batch.data?.can_schedule_classes)
 
 const canCreateClass = () => {
 	if (readOnlyMode) return false
@@ -258,18 +285,46 @@ const canCreateClass = () => {
 	return canManageClasses()
 }
 
+// Someone who could schedule classes but has no Zoom or Google Meet account on the batch yet.
+const needsProvider = computed(
+	() => !readOnlyMode && canManageClasses() && !hasProviderAccount()
+)
+
+const emptyState = computed(() => {
+	if (needsProvider.value) {
+		return {
+			title: __('Set up live classes'),
+			description: __(
+				'Pick Zoom or Google Meet for this batch in Settings, then schedule classes your students join from here.'
+			),
+		}
+	}
+	if (canCreateClass()) {
+		return {
+			title: __('No live classes yet'),
+			description: __(
+				'Schedule a class on Zoom or Google Meet. Students get a reminder and join from here.'
+			),
+		}
+	}
+	return {
+		title: __('No live classes yet'),
+		description: __(
+			'Classes your instructors schedule show up here, with a link to join.'
+		),
+	}
+})
+
+const openSettings = () => router.push({ ...route, hash: '#settings' })
+
 const isAdmin = () => {
-	return (
-		user.data?.is_moderator ||
-		user.data?.is_evaluator ||
-		Boolean(props.batch.data?.can_manage)
-	)
+	return Boolean(props.batch.data?.can_manage)
 }
 
 // The start link is not sent to every instructor, so Start goes through the
 // server, which opens the class for the batch's staff.
 const startUrl = (cls) =>
-	`/api/method/lms.lms.api.start_live_class?live_class=${encodeURIComponent(
+	`/api/method/lms.lms.live_classes.classes.start_live_class?live_class=${encodeURIComponent(
 		cls.name
 	)}`
 
@@ -281,7 +336,7 @@ const canAccessClass = (cls) => {
 }
 
 const getClassStart = (cls) => {
-	return new Date(`${cls.date}T${cls.time}`)
+	return dayjs(`${cls.date}T${cls.time}`).toDate()
 }
 
 const getClassEnd = (cls) => {
@@ -298,6 +353,7 @@ const hasClassEnded = (cls) => {
 const openAttendanceModal = (cls) => {
 	if (!isAdmin()) return
 	if (cls.attendees <= 0) return
+	if (!can('LMS Live Class Participant', 'read')) return
 	attendanceFor.value = cls
 	showAttendance.value = true
 }

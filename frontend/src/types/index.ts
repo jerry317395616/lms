@@ -3,7 +3,8 @@
 // wholesale and their names are not curated for collisions.
 export * from './api'
 export * from './coupons'
-export * from './email'
+export * from './dashboard'
+export * from './enrollment'
 export * from './listPage'
 export * from './notes'
 export * from './programmingExercises'

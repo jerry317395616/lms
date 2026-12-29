@@ -12,7 +12,6 @@
 		"send_calendar_invite_for_evaluations",
 		"column_break_zdel",
 		"disable_pwa",
-		"default_home",
 		"persona_captured",
 		"demo_data_present",
 		"column_break_bjis",
@@ -23,7 +22,6 @@
 		"column_break_dtns",
 		"send_notification_for_published_batches",
 		"section_break_szgq",
-		"show_day_view",
 		"column_break_2",
 		"show_dashboard",
 		"show_courses",
@@ -36,8 +34,15 @@
 		"enforce_video_completion",
 		"enforce_quiz_completion",
 		"enforce_assignment_completion",
+		"enforce_programming_exercise_completion",
+		"enforce_quiz_passing",
+		"enforce_open_ended_quiz_passing",
+		"enforce_assignment_passing",
+		"enforce_programming_exercise_passing",
 		"column_break_cprg",
 		"lesson_dwell_time",
+		"background_jobs_section",
+		"track_video_watch_time",
 		"signup_settings_tab",
 		"signup_settings_section",
 		"column_break_9",
@@ -57,18 +62,12 @@
 		"notifications",
 		"section_break_qlss",
 		"sidebar_items",
-		"mentor_request_section",
-		"mentor_request_creation",
-		"mentor_request_status_update",
 		"payment_settings_tab",
 		"payment_section",
 		"payment_gateway",
 		"default_currency",
-		"exception_country",
 		"column_break_cfcv",
 		"apply_gst",
-		"show_usd_equivalent",
-		"apply_rounding",
 		"send_payment_reminders_for_batch",
 		"send_payment_reminders_for_course",
 		"no_payments_app",
@@ -88,7 +87,10 @@
 		"column_break_gcgv",
 		"contact_us_url",
 		"jobs_tab",
-		"allow_job_posting"
+		"allow_job_posting",
+		"embeds_tab",
+		"disabled_embed_services",
+		"trusted_embeds"
 	],
 	"fields": [
 		{
@@ -96,24 +98,6 @@
 			"fieldname": "livecode_url",
 			"fieldtype": "Data",
 			"label": "LiveCode URL"
-		},
-		{
-			"fieldname": "mentor_request_creation",
-			"fieldtype": "Link",
-			"label": "Mentor Request Creation Template",
-			"options": "Email Template"
-		},
-		{
-			"fieldname": "mentor_request_status_update",
-			"fieldtype": "Link",
-			"label": "Mentor Request Status Update Template",
-			"options": "Email Template"
-		},
-		{
-			"fieldname": "mentor_request_section",
-			"fieldtype": "Section Break",
-			"hidden": 1,
-			"label": "Mentor Request"
 		},
 		{
 			"fieldname": "column_break_2",
@@ -133,12 +117,6 @@
 			"fieldname": "user_category",
 			"fieldtype": "Check",
 			"label": "Identify User Category"
-		},
-		{
-			"default": "0",
-			"fieldname": "default_home",
-			"fieldtype": "Check",
-			"label": "Make LMS the default home"
 		},
 		{
 			"fieldname": "column_break_zdel",
@@ -166,9 +144,10 @@
 			"fieldtype": "Section Break"
 		},
 		{
+			"description": "New courses and batches are priced in it. USD when empty.",
 			"fieldname": "default_currency",
 			"fieldtype": "Link",
-			"label": "Default Currency",
+			"label": "Primary Currency",
 			"options": "Currency"
 		},
 		{
@@ -180,25 +159,6 @@
 			"fieldname": "apply_gst",
 			"fieldtype": "Check",
 			"label": "Apply GST for India"
-		},
-		{
-			"default": "0",
-			"fieldname": "show_usd_equivalent",
-			"fieldtype": "Check",
-			"label": "Show USD Equivalent"
-		},
-		{
-			"depends_on": "show_usd_equivalent",
-			"fieldname": "exception_country",
-			"fieldtype": "Table MultiSelect",
-			"label": "Primary Countries",
-			"options": "Payment Country"
-		},
-		{
-			"default": "0",
-			"fieldname": "apply_rounding",
-			"fieldtype": "Check",
-			"label": "Apply Rounding on Equivalent"
 		},
 		{
 			"fieldname": "batch_confirmation_template",
@@ -269,14 +229,8 @@
 			"fieldtype": "Column Break"
 		},
 		{
-			"default": "0",
-			"fieldname": "show_day_view",
-			"fieldtype": "Check",
-			"label": "Show day view in timetable"
-		},
-		{
 			"fieldname": "unsplash_access_key",
-			"fieldtype": "Data",
+			"fieldtype": "Password",
 			"label": "Unsplash Access Key"
 		},
 		{
@@ -541,6 +495,18 @@
 			"non_negative": 1
 		},
 		{
+			"fieldname": "background_jobs_section",
+			"fieldtype": "Section Break",
+			"label": "Background Jobs"
+		},
+		{
+			"default": "1",
+			"description": "Record how far each learner watches a lesson's videos. Video statistics, resuming a video and enforcing video completion need this.",
+			"fieldname": "track_video_watch_time",
+			"fieldtype": "Check",
+			"label": "Track Video Watch Time"
+		},
+		{
 			"fieldname": "column_break_cprg",
 			"fieldtype": "Column Break"
 		},
@@ -561,13 +527,62 @@
 			"fieldname": "enforce_assignment_completion",
 			"fieldtype": "Check",
 			"label": "Enforce Assignment Completion"
+		},
+		{
+			"default": "0",
+			"fieldname": "enforce_programming_exercise_completion",
+			"fieldtype": "Check",
+			"label": "Enforce Programming Exercise Completion"
+		},
+		{
+			"default": "1",
+			"fieldname": "enforce_quiz_passing",
+			"fieldtype": "Check",
+			"label": "Enforce Quiz Passing"
+		},
+		{
+			"default": "1",
+			"fieldname": "enforce_open_ended_quiz_passing",
+			"fieldtype": "Check",
+			"label": "Enforce Open-ended Quiz Passing"
+		},
+		{
+			"default": "0",
+			"fieldname": "enforce_assignment_passing",
+			"fieldtype": "Check",
+			"label": "Enforce Assignment Passing"
+		},
+		{
+			"default": "0",
+			"fieldname": "enforce_programming_exercise_passing",
+			"fieldtype": "Check",
+			"label": "Enforce Programming Exercise Passing"
+		},
+		{
+			"fieldname": "embeds_tab",
+			"fieldtype": "Tab Break",
+			"label": "Lesson Embeds"
+		},
+		{
+			"description": "Built-in embed services listed here cannot be added to lessons.",
+			"fieldname": "disabled_embed_services",
+			"fieldtype": "Table",
+			"label": "Disabled Embed Services",
+			"options": "LMS Disabled Embed Service"
+		},
+		{
+			"description": "Extra https sources lessons may embed, for example https://view.genial.ly/*",
+			"fieldname": "trusted_embeds",
+			"fieldtype": "Table",
+			"label": "Trusted Embeds",
+			"options": "LMS Trusted Embed"
 		}
 	],
 	"grid_page_length": 50,
 	"index_web_pages_for_search": 1,
 	"issingle": 1,
 	"links": [],
-	"modified": "2026-06-05 20:49:15.000000",
+	"modified": "2026-12-10 12:00:00.000000",
 	"modified_by": "Administrator",
 	"module": "LMS",
 	"name": "LMS Settings",
@@ -586,7 +601,6 @@
 		{
 			"create": 1,
 			"delete": 1,
-			"email": 1,
 			"print": 1,
 			"read": 1,
 			"role": "Moderator",

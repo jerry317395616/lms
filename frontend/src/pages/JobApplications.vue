@@ -1,19 +1,39 @@
 <template>
+	<NoPermission v-if="applications.error" />
 	<ListPage
+		v-else
 		:breadcrumbs="breadcrumbs"
-		:title="applicationCountLabel"
 		layout="list"
 		:columns="applicationColumns"
 		:rows="applicantRows"
-		:loading="applications.loading"
-		:total-count="totalApplications.data ?? null"
-		:has-next-page="applications.hasNextPage"
+		:loading="applications.isValidating"
+		:total-count="applications.data?.message.total ?? null"
+		:has-next-page="
+			applicantRows.length < (applications.data?.message.total || 0)
+		"
 		:list-options="{ showTooltip: false, selectable: false }"
 		v-model:page-length="pageLength"
-		empty-name="Job Applications"
+		:empty-name="__('Job Applications')"
 		empty-icon="lucide-briefcase"
-		@load-more="applications.next()"
+		:empty-title="emptyState?.title"
+		:empty-description="emptyState?.description"
+		@load-more="pageLength += PAGE_LENGTH"
 	>
+		<template #name>
+			<span
+				v-if="applications.data == null && !applications.error"
+				class="relative inline-block w-32 motion-safe:animate-pulse"
+				aria-hidden="true"
+				data-testid="application-count-skeleton"
+			>
+				&nbsp;
+				<span
+					class="absolute inset-x-0 top-1/2 h-[0.7em] -translate-y-1/2 rounded-4 bg-surface-gray-3"
+				/>
+			</span>
+			<template v-else>{{ applicationCountLabel }}</template>
+		</template>
+
 		<template #filters>
 			<FormControl
 				v-model="search"
@@ -77,11 +97,6 @@
 				:placeholder="__('Enter email subject')"
 				required
 			/>
-			<FormControl
-				v-model="emailForm.replyTo"
-				:label="__('Reply To')"
-				:placeholder="__('Enter reply to email')"
-			/>
 			<div>
 				<InputLabel
 					:id="messageLabelId"
@@ -108,14 +123,14 @@ import {
 	Dialog,
 	Dropdown,
 	FormControl,
-	createResource,
-	createListResource,
 	usePageMeta,
 	toast,
 } from 'frappe-ui'
-import { computed, inject, ref, reactive, useId, watch } from 'vue'
+import { computed, inject, ref, reactive, useId } from 'vue'
+import { useFrappeGetCall, useFrappePostCall, useFrappeMutation } from '@/data'
 import { InputLabel } from 'frappe-ui/experimental'
 import { sessionStore } from '../stores/session'
+import NoPermission from '@/components/NoPermission.vue'
 import ListPage from '@/components/Layouts/pages/ListPage.vue'
 import RichTextEditor from '@/components/RichTextEditor.vue'
 import { openExternal } from '@/utils/openExternal'
@@ -126,11 +141,11 @@ const showEmailModal = ref(false)
 const messageLabelId = useId()
 const selectedApplicant = ref(null)
 const search = ref('')
-const pageLength = ref(24)
+const PAGE_LENGTH = 24
+const pageLength = ref(PAGE_LENGTH)
 const emailForm = reactive({
 	subject: '',
 	message: '',
-	replyTo: '',
 })
 
 const props = defineProps({
@@ -140,112 +155,80 @@ const props = defineProps({
 	},
 })
 
-const applications = createListResource({
-	doctype: 'LMS Job Application',
-	fields: ['name', 'creation', 'resume', 'job_title'],
-	filters: {
-		job: props.job,
-	},
-	pageLength: 24,
-	auto: true,
-})
-
-watch(pageLength, (value) => {
-	applications.pageLength = value
-	applications.reload()
-})
-
-const users = createResource({
-	url: 'lms.lms.api.get_application_users',
-	makeParams: () => ({
-		applications: (applications.data || []).map((a) => a.name),
-	}),
-})
-
-watch(
-	() => applications.data,
-	(rows) => {
-		if (rows?.length) users.submit()
-	}
+const job = useFrappeGetCall(
+	'lms.job.doctype.job_opportunity.job_opportunity.get_job_details',
+	{ job: props.job }
 )
 
-const totalApplications = createResource({
-	url: 'frappe.client.get_count',
-	params: {
-		doctype: 'LMS Job Application',
-		filters: {
-			job: props.job,
-		},
-	},
-	auto: true,
-	cache: ['totalApplications', props.job],
-	onError(err) {
-		toast.error(err.messages?.[0] || err)
-		console.error('Error fetching total applications:', err)
-	},
-})
+const jobTitle = computed(() => job.data.value?.message?.job_title || '')
 
-watch(search, () => {
-	let filters = {
-		job: props.job,
-		user: ['like', `%${search.value}%`],
-	}
-	applications.update({
-		filters: filters,
-	})
-	applications.reload()
-	totalApplications.update({
-		filters: filters,
-	})
-	totalApplications.reload()
-})
+// Applicants come by name and username; their user IDs stay on the server.
+const applications = reactive(
+	useFrappeGetCall(
+		'lms.job.doctype.lms_job_application.lms_job_application.get_applications',
+		() => ({
+			job: props.job,
+			search: search.value,
+			page_length: pageLength.value,
+		}),
+		undefined,
+		{ onError: (err) => toast.error(err.messages?.[0] || err.message) }
+	)
+)
 
 // The applicant's address is looked up on the server; this page never holds it.
-const emailResource = createResource({
-	url: 'lms.lms.api.send_job_application_email',
-	makeParams() {
-		return {
-			application: selectedApplicant.value.name,
-			subject: emailForm.subject,
-			message: emailForm.message,
-			reply_to: emailForm.replyTo || null,
-		}
-	},
-})
+const { call: emailApplicant } = useFrappePostCall(
+	'lms.job.doctype.lms_job_application.lms_job_application.email_applicant'
+)
 
 const openEmailModal = (applicant) => {
 	selectedApplicant.value = applicant
-	emailForm.subject = `Job Application for ${applications.data?.[0]?.job_title} - ${applicant.full_name}`
-	emailForm.replyTo = ''
+	emailForm.subject = __('Job Application for {0} - {1}').format(
+		jobTitle.value,
+		applicant.full_name
+	)
 	emailForm.message = ''
 	showEmailModal.value = true
 }
 
+const emailApplicantMutation = useFrappeMutation({
+	run: emailApplicant,
+	validate() {
+		if (!emailForm.subject) {
+			return __('Subject is required')
+		}
+		if (!emailForm.message) {
+			return __('Message is required')
+		}
+	},
+})
+
 const sendEmail = (close) => {
-	emailResource.submit(
-		{},
+	return emailApplicantMutation.run(
 		{
-			validate() {
-				if (!emailForm.subject) {
-					return __('Subject is required')
-				}
-				if (!emailForm.message) {
-					return __('Message is required')
-				}
-			},
+			application: selectedApplicant.value.name,
+			subject: emailForm.subject,
+			message: emailForm.message,
+		},
+		{
 			onSuccess: () => {
 				toast.success(__('Email sent successfully'))
 				close()
 			},
 			onError: (err) => {
-				toast.error(err.messages?.[0] || err)
+				toast.error(err.messages?.[0] || err.message)
 			},
 		}
 	)
 }
 
-const downloadResume = (resumeUrl) => {
-	openExternal(resumeUrl)
+// The resume is the applicant's private file, so the server sends it to the poster.
+const downloadResume = (application) => {
+	openExternal(
+		`/api/method/lms.job.doctype.lms_job_application.lms_job_application.download_resume?application=${encodeURIComponent(
+			application
+		)}`
+	)
 }
 
 const getActionOptions = (row) => {
@@ -254,7 +237,7 @@ const getActionOptions = (row) => {
 		options.push({
 			label: __('View Resume'),
 			icon: 'lucide-download',
-			onClick: () => downloadResume(row.resume),
+			onClick: () => downloadResume(row.name),
 		})
 	}
 	options.push({
@@ -265,18 +248,28 @@ const getActionOptions = (row) => {
 	return options
 }
 
+// Only the job's poster and moderators reach this page.
+const emptyState = {
+	title: __('No applications yet'),
+	description: __(
+		'People who apply to this job show up here. Share the job link to reach more applicants.'
+	),
+}
+
 const breadcrumbs = computed(() => [
 	{ label: __('Jobs'), route: { name: 'Jobs' } },
 	{
-		label: applications.data?.[0]?.job_title,
+		label: jobTitle.value,
 		route: { name: 'JobDetail', params: { job: props.job } },
 	},
 	{ label: __('Applications') },
 ])
 
 const applicationCountLabel = computed(() => {
-	const count = totalApplications.data ?? 0
-	return `${count} ${count === 1 ? __('Application') : __('Applications')}`
+	const count = applications.data?.message.total ?? 0
+	return count === 1
+		? __('1 application')
+		: __('{0} applications').format(count)
 })
 
 const applicationColumns = computed(() => {
@@ -303,25 +296,18 @@ const applicationColumns = computed(() => {
 	]
 })
 
-const applicantRows = computed(() => {
-	if (!applications.data) return []
-	const userMap = Object.fromEntries(
-		(users.data || []).map((u) => [u.application, u])
-	)
-	return applications.data.map((application) => {
-		const user = userMap[application.name] || {}
-		return {
-			...application,
-			user_image: user.user_image,
-			full_name: user.full_name,
-			applied_on: dayjs(application.creation).format('DD MMM YYYY'),
-		}
-	})
-})
+const applicantRows = computed(() =>
+	(applications.data?.message.applications || []).map((application) => ({
+		...application,
+		applied_on: dayjs(application.creation).format('DD MMM YYYY'),
+	}))
+)
 
 usePageMeta(() => {
 	return {
-		title: `Applications - ${applications.data?.[0]?.job_title}`,
+		title: jobTitle.value
+			? __('Applications - {0}').format(jobTitle.value)
+			: __('Applications'),
 		icon: brand.favicon,
 	}
 })

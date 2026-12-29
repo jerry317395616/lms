@@ -1,11 +1,8 @@
-import { call, toast } from 'frappe-ui'
-import type { FrappeResourceError } from 'frappe-ui'
+import { dialog, toast } from 'frappe-ui'
 import { markRaw } from 'vue'
 import router from '@/router'
-// @ts-expect-error utils/dialogs.js is still plain JS, so it has no declarations
-import { createDialog } from '@/utils/dialogs'
 import Transactions from '@/components/Settings/Transactions/Transactions.vue'
-import { usePermissions } from '@/composables/usePermissions'
+import { can, useFrappe, type FrappeError } from '@/data'
 import {
 	reloadSettingsLists,
 	type SettingsListFilters,
@@ -33,6 +30,7 @@ export const transactionList: SettingsListResourceOptions = {
 	fields: [
 		'name',
 		'member',
+		'member.email as member_email',
 		'billing_name',
 		'payment_for_document_type',
 		'payment_for_document',
@@ -41,7 +39,7 @@ export const transactionList: SettingsListResourceOptions = {
 		'currency',
 		'amount',
 	],
-	searchFields: ['billing_name', 'member'],
+	searchFields: ['billing_name', 'member.email'],
 	orderBy: 'modified desc',
 }
 
@@ -61,18 +59,8 @@ export const REQUIRED_FIELDS = [
 	'address',
 ]
 
-export const FIELD_META_METHOD = 'lms.lms.api.get_payment_field_meta'
-
-/**
- * The fields on LMS Payment the record page reads rather than offers.
- *
- * `coupon_code` is the only `read_only` field: `fetch_from: coupon.code` is
- * re-read from the linked LMS Coupon on every save, so a typed-over value
- * would be discarded. `billing_name` looks fetched but isn't; its `fetch_from`
- * names a link field LMS Payment doesn't have, so nothing is ever fetched
- * into it and what a moderator types there is saved as-is.
- */
-export const READ_ONLY_FIELDS = ['coupon_code']
+export const FIELD_META_METHOD =
+	'lms.lms.payments.gateways.get_payment_field_meta'
 
 const CURRENCY_SYMBOLS: Record<string, string> = {
 	USD: '$',
@@ -159,35 +147,15 @@ const OPENERS: Record<
 	},
 }
 
-// One handle per record, because usePermissions registers a watcher and this is
-// called from a render. Answers are cached inside the composable and batched
-// per tick, so a page of rows costs one round trip.
-const handles = new Map<string, ReturnType<typeof usePermissions>>()
-
-/**
- * Whether the server says this user may delete this payment: the doctype's own
- * permission, not a role guess, so a site that has changed it is answered
- * correctly. `can()` reads false until the answer arrives, so the option
- * appears rather than disappears.
- */
-const canDelete = (name: string): boolean => {
-	if (!name) return false
-	let handle = handles.get(name)
-	if (!handle) {
-		handle = usePermissions(DOCTYPE, name)
-		handles.set(name, handle)
-	}
-	return handle.can('delete')
-}
-
 const removeTransaction = (name: string, close: () => void) => {
-	call('frappe.client.delete', { doctype: DOCTYPE, name })
+	useFrappe()
+		.call.post('frappe.client.delete', { doctype: DOCTYPE, name })
 		.then(() => {
 			toast.success(__('Transaction deleted successfully'))
 			if (typeof close === 'function') close()
 			return reloadSettingsLists(DOCTYPE)
 		})
-		.catch((error: FrappeResourceError) => {
+		.catch((error: FrappeError) => {
 			toast.error(error?.messages?.[0] || __('Unable to delete transaction'))
 			console.error(error)
 		})
@@ -195,7 +163,7 @@ const removeTransaction = (name: string, close: () => void) => {
 
 // Same confirmation pattern the other settings lists put a delete behind.
 const confirmDeletion = (row: SettingsListRow) => {
-	createDialog({
+	dialog.confirm({
 		title: __('Delete this transaction?'),
 		message: __(
 			'This will permanently delete this payment record, including its billing details. This cannot be undone.'
@@ -226,7 +194,8 @@ const rowOptions = (row: SettingsListRow): DropdownOption[] => {
 			onClick: () => router.push(opener.route(row.payment_for_document)),
 		})
 
-	if (canDelete(row.name))
+	// DocPerm alone decides a payment's delete, so the doctype answer is the row's.
+	if (can(DOCTYPE, 'delete'))
 		options.push({
 			label: __('Delete'),
 			icon: 'lucide-trash-2',
@@ -244,7 +213,7 @@ export const columns: SettingsListColumn[] = [
 		},
 		type: 'stacked',
 		primary: (row) => row.billing_name,
-		secondary: (row) => row.member,
+		secondary: (row) => row.member_email,
 	},
 	{
 		key: 'amount',

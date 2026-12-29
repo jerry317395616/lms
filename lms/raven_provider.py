@@ -4,6 +4,8 @@ import json
 
 import frappe
 
+from lms.lms.people import GRADER, GRADER_SITE_ROLE
+
 try:
 	from raven_integration.exceptions import ProviderDataError
 except ImportError:
@@ -16,15 +18,14 @@ except ImportError:
 
 
 # The staff choices that are a Frappe role, mapped to the role that backs them.
-# "Evaluator" is the wording the LMS uses on screen; the role behind it is
-# `Batch Evaluator`, which is what LMS itself checks (see lms/command_palette.py).
+# Saved rules hold these keys, so they keep their old wording: "Course Creator" is
+# the LMS Instructor role, and "Evaluator" the LMS Evaluator role.
 #
-# Not the same population as an *assigned* evaluator, which is whoever a course
-# or a batch names in its own evaluator field. Measured on one bench: 15 role
-# holders, 23 Course Evaluator records, 10 in both. Same word, two branches.
+# An *assigned* evaluator is narrower: a role holder whom a course or a batch also
+# lists as a Grader in its People. Same word, two branches.
 PLATFORM_ROLES = {
-	"Course Creator": "Course Creator",
-	"Evaluator": "Batch Evaluator",
+	"Course Creator": "LMS Instructor",
+	"Evaluator": "LMS Evaluator",
 	"Moderator": "Moderator",
 }
 
@@ -66,12 +67,9 @@ RULE_TYPES = [
 				"fieldname": "enrolled_in",
 				"fieldtype": "Select",
 				"label": "Enrolled in",
-				# "Any" is what used to be the "All Enrolled Students" rule type. It
-				# is not the same set as student_scope=All: enrolled in something,
-				# versus holding the role. The alternative was to let an empty
-				# multiselect mean "all", which is how the scope fields used to read.
-				# Rejected because membership sync is authoritative, so a multiselect
-				# left empty by accident would silently add every enrolled student.
+				# "Any" is enrolled in something, not student_scope=All (holding the role). An empty
+				# multiselect does not mean "all": membership sync is authoritative, so one left
+				# empty by accident would silently add every enrolled student.
 				"options": ["Any", "Batches", "Courses", "Both"],
 				"default": "Any",
 				"depends_on": {"field": "student_scope", "value_in": ["Enrolled"]},
@@ -184,7 +182,7 @@ def get_provider() -> dict:
 	}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["GET"])
 def get_raven_setup() -> dict:
 	"""Whether both apps are installed and the integration is on.
 
@@ -346,9 +344,8 @@ def _all_enrolled(rule: dict) -> set[str]:
 # Course Instructor  : child table used by both LMS Course and LMS Batch.
 #                      parent=course/batch name, parenttype='LMS Course'|'LMS Batch'.
 #                      user field: `instructor`.
-# LMS Course.evaluator / Batch Course.evaluator : the other per-record tagging.
-#                      Both link Course Evaluator. A batch has no evaluator of its
-#                      own; its evaluators are the ones on its Batch Course rows.
+# LMS Role Assignment: the `people` child table of LMS Course and LMS Batch. Its
+#                      Grader rows are the evaluators.
 # Has Role           : child table of User, one row per granted role. The other three
 #                      choices read it; a role is site-wide, so they take no scope.
 
@@ -419,38 +416,27 @@ def _assigned_staff(rule: dict) -> set[str]:
 def _assigned_evaluator_users(
 	scope_courses: list[str], scope_batches: list[str], *, unscoped: bool
 ) -> set[str]:
-	"""Evaluators named on a course, or on a batch's Batch Course rows."""
-	# The record's evaluator field, not the `Batch Evaluator` role: that is the
-	# Platform role branch, and the two populations only partly overlap.
+	"""The Graders in the People of the scoped courses and batches, or of any of them when unscoped."""
+	# Grader rows, not the `LMS Evaluator` role: that is the Platform role branch,
+	# and the two populations only partly overlap. Not the evaluator fields either:
+	# they hold one default Grader each, so a second Grader would be left out.
 	if unscoped:
-		named = frappe.get_all(
-			"LMS Course", filters={"evaluator": ["is", "set"]}, pluck="evaluator", distinct=True
-		)
-		named += frappe.get_all(
-			"Batch Course", filters={"evaluator": ["is", "set"]}, pluck="evaluator", distinct=True
-		)
-		return _enabled_users(named)
+		graders = _graders(("LMS Course", "LMS Batch"))
+	else:
+		graders = []
+		if scope_courses:
+			graders += _graders(("LMS Course",), scope_courses)
+		if scope_batches:
+			graders += _graders(("LMS Batch",), scope_batches)
+	# A Grader row outlives a revoked site role, which ends grading (see is_grader).
+	return set(graders) & _role_users(GRADER_SITE_ROLE)
 
-	out: list[str] = []
-	if scope_courses:
-		out += frappe.get_all(
-			"LMS Course",
-			filters={"name": ["in", scope_courses], "evaluator": ["is", "set"]},
-			pluck="evaluator",
-			distinct=True,
-		)
-	if scope_batches:
-		out += frappe.get_all(
-			"Batch Course",
-			filters={
-				"parenttype": "LMS Batch",
-				"parent": ["in", scope_batches],
-				"evaluator": ["is", "set"],
-			},
-			pluck="evaluator",
-			distinct=True,
-		)
-	return _enabled_users(out)
+
+def _graders(doctypes: tuple[str, ...], names: list[str] | None = None) -> list[str]:
+	filters = {"parenttype": ["in", doctypes], "parentfield": "people", "role": GRADER}
+	if names is not None:
+		filters["parent"] = ["in", names]
+	return frappe.get_all("LMS Role Assignment", filters=filters, pluck="member", distinct=True)
 
 
 def _role_users(*roles: str) -> set[str]:

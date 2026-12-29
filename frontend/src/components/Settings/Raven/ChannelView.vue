@@ -11,12 +11,12 @@
 		</template>
 
 		<template #header-actions>
-			<Switch
+			<SwitchRow
 				v-if="!isNew && rules.detail.value"
 				size="sm"
 				:label="__('Enabled')"
 				:model-value="enabled"
-				:disabled="locked"
+				:disabled="locked || settingEnabled"
 				@update:model-value="toggleEnabled"
 			/>
 			<Button
@@ -115,18 +115,11 @@
 //
 // The header holds only what acts on the record as a whole. Opening the mapping
 // in Raven and deleting it live on its row in the table that led here.
-import {
-	Badge,
-	Button,
-	FormControl,
-	LoadingIndicator,
-	Switch,
-	createResource,
-	toast,
-} from 'frappe-ui'
-import type { FrappeResourceError } from 'frappe-ui'
+import { Badge, Button, FormControl, LoadingIndicator, toast } from 'frappe-ui'
 import { computed, ref, watch } from 'vue'
+import { useFrappePostCall, type FrappeError } from '@/data'
 import SettingsLayout from '@/components/Layouts/settings/desktop/SettingsLayout.vue'
+import SwitchRow from '@/components/Controls/SwitchRow.vue'
 import RuleConditions from './RuleConditions.vue'
 import MassRemovalConfirmDialog from './MassRemovalConfirmDialog.vue'
 import UnsavedChangesDialog from './UnsavedChangesDialog.vue'
@@ -200,22 +193,16 @@ const channelTypeOptions = CHANNEL_TYPES.map((type) => ({
 	value: type,
 }))
 
-function onError(fallback: string) {
-	return (err: FrappeResourceError): void => {
-		toast.error(err?.messages?.[0] ?? fallback)
-		rules.reload()
-	}
-}
-
-const setEnabled = createResource({
-	url: 'raven_integration.api.set_channel_enabled',
-	onSuccess() {
-		rules.reload()
-	},
-	onError: onError(__('Could not update the channel')),
-})
+const { call: setEnabled, loading: settingEnabled } = useFrappePostCall(
+	'raven_integration.api.set_channel_enabled'
+)
 
 function toggleEnabled(): void {
-	setEnabled.submit({ name: props.name, enabled: !enabled.value })
+	if (settingEnabled.value) return
+	setEnabled({ name: props.name, enabled: !enabled.value })
+		.catch((err: FrappeError) =>
+			toast.error(err?.messages?.[0] ?? __('Could not update the channel'))
+		)
+		.finally(rules.reload)
 }
 </script>

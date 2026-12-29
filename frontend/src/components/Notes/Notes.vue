@@ -18,16 +18,15 @@
 </template>
 <script setup lang="ts">
 import { useDebounceFn } from '@vueuse/core'
-import { inject, ref, onMounted, useId, watch } from 'vue'
+import { ref, onBeforeUnmount, onMounted, useId, watch } from 'vue'
 import type { Note, Notes } from '@/types'
-import type { FrappeResourceError } from 'frappe-ui'
+import { useFrappe } from '@/data'
 import { blockQuotesClick } from '@/utils/'
 import RichTextEditor from '@/components/RichTextEditor.vue'
 
 const notesLabelId = useId()
 const note = ref<string | null>(null)
 const currentNoteName = ref<string | null>(null)
-const user = inject<any>('$user')
 const notes = defineModel<Notes>('notes')
 const emit = defineEmits<{
 	(e: 'updateNotes'): void
@@ -37,6 +36,11 @@ const props = defineProps<{
 	lesson: string
 }>()
 
+let unsaved = false
+const { call } = useFrappe()
+
+const SAVE_NOTE = 'lms.lms.doctype.lms_lesson_note.lms_lesson_note.save_note'
+
 onMounted(() => {
 	updateCurrentNote()
 })
@@ -44,7 +48,8 @@ onMounted(() => {
 watch(
 	() => notes.value?.data,
 	() => {
-		updateCurrentNote()
+		// A list arriving late must not replace what is being typed.
+		if (!unsaved) updateCurrentNote()
 		blockQuotesClick()
 	}
 )
@@ -65,14 +70,28 @@ const updateCurrentNote = () => {
 
 const updateNoteText = (val: string) => {
 	note.value = val
+	unsaved = true
 	debouncedSave()
 }
 
-const debouncedSave = useDebounceFn(() => {
-	saveNotes()
-}, 2000)
+const saveUnsaved = () => {
+	if (unsaved) saveNotes()
+}
+const debouncedSave = useDebounceFn(saveUnsaved, 2000)
+// Leaving the lesson keeps what was typed last.
+onBeforeUnmount(saveUnsaved)
+
+// A save while the first insert is in flight would insert a second note, so it
+// waits and runs as an update once the insert lands.
+const creating = ref(false)
+const saveAfterCreate = ref(false)
 
 const saveNotes = () => {
+	unsaved = false
+	if (creating.value) {
+		saveAfterCreate.value = true
+		return
+	}
 	if (currentNoteName.value) {
 		updateNote()
 	} else {
@@ -80,44 +99,38 @@ const saveNotes = () => {
 	}
 }
 
+const finishCreate = () => {
+	creating.value = false
+	if (!saveAfterCreate.value) return
+	saveAfterCreate.value = false
+	saveNotes()
+}
+
 const createNote = () => {
-	notes.value?.insert.submit(
-		{
+	creating.value = true
+	call
+		.post<{ message: Note }>(SAVE_NOTE, {
 			lesson: props.lesson,
-			member: user?.data?.name,
 			note: note.value,
 			color: 'Yellow',
-			name: '',
-		},
-		{
-			onSuccess(data: Note) {
-				currentNoteName.value = data.name || null
-				emit('updateNotes')
-			},
-			onError(err: FrappeResourceError) {
-				console.error('Error creating note:', err)
-			},
-		}
-	)
+		})
+		.then(({ message: data }) => {
+			currentNoteName.value = data.name || null
+			emit('updateNotes')
+		})
+		.catch((err) => console.error('Error creating note:', err))
+		.finally(finishCreate)
 }
 
 const updateNote = () => {
 	if (!currentNoteName.value) return
-	notes.value?.setValue.submit(
-		{
-			name: currentNoteName.value,
+	call
+		.post(SAVE_NOTE, {
 			lesson: props.lesson,
-			member: user?.data?.name,
+			name: currentNoteName.value,
 			note: note.value,
-		},
-		{
-			onSuccess(data: Note) {
-				emit('updateNotes')
-			},
-			onError(err: FrappeResourceError) {
-				console.error('Error updating note:', err)
-			},
-		}
-	)
+		})
+		.then(() => emit('updateNotes'))
+		.catch((err) => console.error('Error updating note:', err))
 }
 </script>

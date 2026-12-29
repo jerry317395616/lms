@@ -7,6 +7,7 @@
 			{
 				label: page ? __('Save') : __('Add'),
 				variant: 'solid',
+				loading: itemSave.isLoading.value,
 				onClick: submit,
 			},
 		]"
@@ -19,11 +20,13 @@
 				:label="__('Web Page')"
 				:filters="{ published: 1 }"
 				:disabled="Boolean(page)"
+				:required="true"
 			/>
 			<IconPicker
 				data-testid="page-icon"
 				v-model="draft.icon"
 				:label="__('Icon')"
+				:required="true"
 			/>
 			<ErrorMessage v-if="error" :message="error" />
 		</div>
@@ -32,11 +35,12 @@
 
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
-import { Dialog, ErrorMessage, createResource, toast } from 'frappe-ui'
-import type { FrappeResourceError } from 'frappe-ui'
+import { Dialog, ErrorMessage, toast } from 'frappe-ui'
+import { useFrappePostCall, useFrappeMutation } from '@/data'
 import Link from '@/components/Controls/Link.vue'
 import IconPicker from '@/components/Controls/IconPicker.vue'
 import { cleanError } from '@/utils'
+
 import type { LMSSidebarItem } from '@/types/lms/LMSSidebarItem'
 
 const open = defineModel<boolean>({ required: true })
@@ -63,37 +67,46 @@ watch(
 	{ immediate: true }
 )
 
-const resource = createResource({
-	url: 'lms.lms.api.update_sidebar_item',
-	makeParams: () => ({ webpage: draft.web_page, icon: draft.icon }),
+watch(
+	() => [draft.web_page, draft.icon],
+	() => {
+		error.value = ''
+	}
+)
+
+const { call: updateItem } = useFrappePostCall(
+	'lms.lms.sidebar.update_sidebar_item'
+)
+
+const itemSave = useFrappeMutation({
+	run: () => updateItem({ webpage: draft.web_page, icon: draft.icon }),
+	onSuccess() {
+		emit('saved')
+	},
+	onError(err) {
+		error.value = cleanError(err.messages?.[0]) || __('Error saving the link')
+	},
 })
 
-const submit = ({ close }: { close: () => void }) => {
+const submit = async ({ close }: { close: () => void }) => {
 	error.value = ''
 	if (!draft.web_page) {
 		error.value = __('Choose the web page this link opens.')
 		return
 	}
-	// submit() rethrows after onError has shown the message.
-	return resource
-		.submit(
-			{},
-			{
-				onSuccess() {
-					emit('saved')
-					close()
-					toast.success(
-						props.page
-							? __('Sidebar link updated')
-							: __('Web page added to sidebar')
-					)
-				},
-				onError(err: FrappeResourceError) {
-					error.value =
-						cleanError(err.messages?.[0]) || __('Error saving the link')
-				},
-			}
-		)
-		.catch(() => {})
+	if (!draft.icon) {
+		error.value = __('Choose an icon for this link.')
+		return
+	}
+	await itemSave.run(undefined, {
+		onSuccess() {
+			close()
+			toast.success(
+				props.page
+					? __('Sidebar link updated')
+					: __('Web page added to sidebar')
+			)
+		},
+	})
 }
 </script>

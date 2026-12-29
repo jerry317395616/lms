@@ -1,10 +1,12 @@
 <template>
-	<FormShell :title="__('Import Course from ZIP')" size="lg" @close="close">
+	<FormShell
+		:title="__('Import Course from ZIP')"
+		size="lg"
+		:message="refusal"
+		@close="close"
+	>
 		<template #default>
-			<div v-if="!canCreate" class="p-4 text-base text-ink-gray-6">
-				{{ __('You are not permitted to create a course.') }}
-			</div>
-			<div v-else data-testid="course-import-fields" class="text-p-base">
+			<div data-testid="course-import-fields" class="text-p-base">
 				<div
 					v-if="!zip"
 					@dragover.prevent
@@ -81,14 +83,13 @@
 			</div>
 		</template>
 		<template #actions>
-			<div v-if="canCreate" class="flex items-center justify-end">
-				<HeaderButton
-					data-testid="course-import-submit"
-					:label="__('Import')"
-					variant="solid"
-					@click="importZip"
-				/>
-			</div>
+			<HeaderButton
+				data-testid="course-import-submit"
+				:label="__('Import')"
+				variant="solid"
+				:loading="courseImport.loading"
+				@click="importZip"
+			/>
 		</template>
 	</FormShell>
 </template>
@@ -96,16 +97,15 @@
 // `size="lg"` is stated because it is frappe-ui's Dialog default
 // (Dialog.vue:260), which is what this rendered at before it had a URL, while
 // FormShell defaults to 3xl. Without it the desktop dialog changes width.
-import { call, FileUploadHandler, toast } from 'frappe-ui'
-import { computed, ref } from 'vue'
+import { toast } from 'frappe-ui'
+import { uploadZip } from '@/utils/zipUpload'
+import { computed, reactive, ref } from 'vue'
 import FormShell from '@/components/FormShell.vue'
 import HeaderButton from '@/components/HeaderButton.vue'
 import { useFormRoute } from '@/composables/useFormRoute'
-// @ts-expect-error utils/index.js has no type declarations yet — same pattern
-// as composables/useKeyboardShortcuts.ts:3. Without this the import raises a
-// fresh TS7016 and pushes vue-tsc past its baseline.
-import { canCreateCourse } from '@/utils'
+import { usersStore } from '@/stores/user'
 import { resourceErrorMessage } from '@/utils/resource'
+import { useFrappePostCall, useFrappeMutation } from '@/data'
 
 const fileInput = ref<HTMLInputElement | null>(null)
 const zip = ref<any | null>(null)
@@ -116,11 +116,18 @@ const uploadingFile = ref<any | null>(null)
 
 const { close, saveAndReplace } = useFormRoute({ name: 'Courses' })
 
-// The same gate Courses.vue:18 puts on the Create dropdown that owns the
-// "Import via ZIP" item. A URL does not go through a button, so re-check it
-// here. UX gate only — lms.lms.api.import_course_from_zip's own server-side
-// permission check is the authorization boundary.
-const canCreate = computed(() => canCreateCourse())
+// The gate Courses.vue puts on its "Import via ZIP" item, re-checked for a
+// typed URL. UX only: import_course_from_zip checks the role itself.
+const { userResource } = usersStore()
+const canImport = computed(() =>
+	Boolean(userResource.data?.can_manage_settings)
+)
+
+const refusal = computed(() =>
+	canImport.value
+		? null
+		: __('Only a System Manager can import courses from a ZIP.')
+)
 
 const openFileSelector = () => {
 	fileInput.value?.click()
@@ -155,78 +162,87 @@ const uploadFile = (e: Event) => {
 	if (fileType !== 'zip') return
 
 	uploadingFile.value = file
-	const uploader = new FileUploadHandler()
-
-	uploader.on('start', () => {
-		uploading.value = true
+	uploading.value = true
+	uploadZip(file, (done: number, size: number) => {
+		uploaded.value = done
+		total.value = size
 	})
-
-	uploader.on('progress', (data: { uploaded: number; total: number }) => {
-		uploaded.value = data.uploaded
-		total.value = data.total
-	})
-
-	uploader.on('error', (error: any) => {
-		uploading.value = false
-		toast.error(__('File upload failed. Please try again.'))
-		console.error('File upload error:', error)
-	})
-
-	uploader.on('finish', () => {
-		uploading.value = false
-	})
-	uploader
-		.upload(file, {
-			private: true,
-		})
 		.then((data: any) => {
 			zip.value = data
 		})
-		.catch((error: any) => {
+		.catch((error: Error) => {
 			console.error('File upload error:', error)
-			toast.error(__('File upload failed. Please try again.'))
-			uploading.value = false
+			toast.error(error.message || __('File upload failed. Please try again.'))
 			uploadingFile.value = null
 			uploaded.value = 0
 			total.value = 0
 		})
+		.finally(() => {
+			uploading.value = false
+		})
 }
 
+const courseImport = reactive(
+	useFrappePostCall<{ message: ImportResult }>(
+		'lms.lms.course_transfer.importer.import_course_from_zip'
+	)
+)
+
+const courseImportMutation = useFrappeMutation({ run: courseImport.call })
+
 const importZip = () => {
-	if (!canCreate.value) return
+	if (!canImport.value || courseImport.loading) return
 	if (!zip.value) return
-	call('lms.lms.api.import_course_from_zip', {
-		zip_file_path: zip.value.file_url,
-	})
-		.then((data: any) => {
-			toast.success('Course imported successfully!')
-			deleteFile()
-			// replace, not push: the form's history entry is consumed so Back
-			// reaches the list rather than a stale, empty import form.
-			saveAndReplace({
-				name: 'CourseDetail',
-				params: { courseName: data },
-			})
-		})
-		.catch((error: any) => {
-			// call() builds error.message as "<method> <exc_type>" and puts the
-			// server's own messages in error.messages. Reporting the former shows
-			// "...import_course_from_zip ValidationError" and hides the reason the
-			// archive was rejected, which is the only actionable part.
-			//
-			// Via resourceErrorMessage rather than messages[0] directly: call()
-			// never leaves `messages` empty — with nothing from the server it
-			// substitutes the untranslated "Internal Server Error" — so a plain
-			// nullish check would treat that placeholder as a real message and
-			// make this fallback unreachable.
-			toast.error(
-				resourceErrorMessage(
-					error,
-					__('Error importing course') + ': ' + error.message
+	const zipFilePath = zip.value.file_url
+	courseImportMutation.run(
+		{ zip_file_path: zipFilePath },
+		{
+			onSuccess({ message: data }) {
+				toast.success(__('Course imported successfully'))
+				warnSkippedPeople(data.skipped_people)
+				deleteFile()
+				// replace, not push: the form's history entry is consumed so Back
+				// reaches the list rather than a stale, empty import form.
+				saveAndReplace({
+					name: 'CourseDetail',
+					params: { courseName: data.course },
+				})
+			},
+			onError(error) {
+				// The reason is in error.messages, so go through resourceErrorMessage.
+				toast.error(
+					resourceErrorMessage(
+						error,
+						__('Error importing course: {0}').format(error.message)
+					)
 				)
-			)
-			console.error('Error importing course:', error)
-		})
+				console.error('Error importing course:', error)
+			},
+		}
+	)
+}
+
+type SkippedPerson = {
+	email: string
+	username: string
+	mobile_no: string
+	reason: string
+}
+type ImportResult = { course: string; skipped_people: SkippedPerson[] }
+
+const warnSkippedPeople = (people: SkippedPerson[]) => {
+	if (!people.length) return
+	const names = people.map(
+		(person) =>
+			`${person.email || person.username || person.mobile_no} (${
+				person.reason
+			})`
+	)
+	toast.warning(
+		__('These people were not added to the course: {0}').format(
+			names.join(', ')
+		)
+	)
 }
 
 const deleteFile = () => {

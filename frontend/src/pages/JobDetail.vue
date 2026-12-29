@@ -1,6 +1,7 @@
 <template>
-	<div class="">
-		<PageHeader :breadcrumbs="breadcrumbs" :loading="job.loading">
+	<NotFound v-if="(job.data.value || job.error.value) && !jobData" />
+	<div v-else>
+		<PageHeader :breadcrumbs="breadcrumbs" :loading="isPending">
 			<template #actions>
 				<div
 					v-if="user.data?.name && !readOnlyMode"
@@ -10,7 +11,7 @@
 						v-if="canManageJob && applicantCount > 0"
 						:route="{
 							name: 'JobApplications',
-							params: { job: job.data?.name },
+							params: { job: jobData?.name },
 						}"
 						:label="__('View Applications')"
 						icon="lucide-square-user-round"
@@ -20,7 +21,7 @@
 						v-if="canManageJob"
 						:route="{
 							name: 'JobForm',
-							params: { jobName: job.data?.name },
+							params: { jobName: jobData?.name },
 						}"
 						:label="__('Edit')"
 						icon="lucide-pencil"
@@ -30,16 +31,29 @@
 						:label="__('Visit Website')"
 						icon="lucide-square-arrow-out-up-right"
 						variant="subtle"
-						@click="redirectToWebsite(job.data?.company_website)"
+						@click="redirectToWebsite(jobData?.company_website)"
+					/>
+					<div
+						v-if="!jobApplication.data && !jobApplication.error"
+						class="h-7 w-7 rounded-4 bg-surface-gray-2 motion-safe:animate-pulse sm:w-20"
+						aria-hidden="true"
+						data-testid="apply-skeleton"
 					/>
 					<HeaderButton
-						v-if="!jobApplication.data?.length"
+						v-else-if="
+							!jobApplication.data.message && jobData?.status === 'Open'
+						"
 						:label="__('Apply')"
 						icon="lucide-send-horizonal"
 						variant="solid"
 						@click="openApplicationModal()"
 					/>
-					<Badge v-else variant="subtle" theme="green" size="lg">
+					<Badge
+						v-else-if="jobApplication.data.message"
+						variant="subtle"
+						theme="green"
+						size="lg"
+					>
 						<template #prefix>
 							<span class="lucide-check size-4" />
 						</template>
@@ -51,23 +65,29 @@
 					:label="__('Login to apply')"
 					icon="lucide-log-in"
 					variant="subtle"
-					@click="redirectToLogin(job.data?.name)"
+					@click="redirectToLogin()"
 				/>
 			</template>
 		</PageHeader>
-		<div v-if="job.data" class="max-w-3xl mx-auto pt-5">
+		<span class="sr-only" role="status">{{ loadingAnnouncement }}</span>
+		<SkeletonLoader
+			v-if="isPending"
+			:lines="10"
+			class="mx-auto max-w-3xl p-4 pt-9"
+		/>
+		<div v-else-if="jobData" class="max-w-3xl mx-auto pt-5">
 			<div class="p-4">
 				<div class="space-y-5 mb-12">
 					<div class="flex">
 						<a
-							:href="safeUrl(job.data.company_website)"
+							:href="safeUrl(jobData.company_website)"
 							v-external
-							:aria-label="job.data.company_name"
+							:aria-label="jobData.company_name"
 							class="me-4"
 						>
 							<Avatar
-								:image="safeUrl(job.data.company_logo)"
-								:label="job.data.company_name"
+								:image="safeUrl(jobData.company_logo)"
+								:label="jobData.company_name"
 								size="2xl"
 								shape="square"
 								class="cursor-pointer"
@@ -75,11 +95,11 @@
 						</a>
 						<div class="">
 							<h1 class="text-xl text-ink-gray-9 font-semibold mb-1">
-								{{ job.data.job_title }}
+								{{ jobData.job_title }}
 							</h1>
 							<div class="text-sm text-ink-gray-6 font-semibold">
-								{{ job.data.company_name }} - {{ job.data.location }},
-								{{ job.data.country }}
+								{{ jobData.company_name }} - {{ jobData.location }},
+								{{ __(jobData.country) }}
 							</div>
 						</div>
 					</div>
@@ -89,28 +109,31 @@
 							<template #prefix>
 								<span class="lucide-calendar-days size-3 text-ink-gray-7" />
 							</template>
-							{{ serverTime(job.data.creation).fromNow() }}
+							{{ serverTime(jobData.creation).fromNow() }}
 						</Badge>
 						<Badge size="lg">
 							<template #prefix>
 								<span class="lucide-clipboard-type size-3 text-ink-gray-7" />
 							</template>
-							{{ job.data.type }}
+							{{ __(jobData.type) }}
 						</Badge>
-						<Badge v-if="job.data?.work_mode" size="lg">
+						<Badge v-if="jobData?.work_mode" size="lg">
 							<template #prefix>
 								<span
 									class="lucide-briefcase-business size-3 text-ink-gray-7"
 								/>
 							</template>
-							{{ job.data.work_mode }}
+							{{ __(jobData.work_mode) }}
 						</Badge>
 						<Badge v-if="applicantCount" size="lg">
 							<template #prefix>
 								<span class="lucide-square-user-round size-3 text-ink-gray-7" />
 							</template>
-							{{ applicantCount }}
-							{{ applicantCount == 1 ? __('applicant') : __('applicants') }}
+							{{
+								applicantCount == 1
+									? __('1 applicant')
+									: __('{0} applicants').format(applicantCount)
+							}}
 						</Badge>
 					</div>
 				</div>
@@ -124,28 +147,34 @@
 				</div>
 
 				<p
-					v-safe-html:rich="job.data.description"
+					v-safe-html:rich="jobData.description"
 					class="ProseMirror prose prose-table:table-fixed prose-td:p-2 prose-th:p-2 prose-td:border prose-th:border prose-td:border-outline-gray-2 prose-th:border-outline-gray-2 prose-td:relative prose-th:relative prose-th:bg-surface-gray-2 prose-sm max-w-none !whitespace-normal mt-12"
 				></p>
 			</div>
 			<JobApplicationModal
 				v-model="showApplicationModal"
-				v-model:application="jobApplication"
-				:job="job.data.name"
+				:application="jobApplication"
+				:job="jobData.name"
 			/>
 		</div>
 	</div>
 </template>
 <script setup>
-import { Avatar, Badge, createResource, usePageMeta } from 'frappe-ui'
-import { inject, ref, computed, watch, nextTick } from 'vue'
+import { Avatar, Badge, usePageMeta } from 'frappe-ui'
+import { useFrappeGetCall } from '@/data'
+import { useFlowChanges } from '@/composables/useFlowChanges'
+import { inject, reactive, ref, computed } from 'vue'
 import { sessionStore } from '../stores/session'
 import PageHeader from '@/components/Layouts/pages/PageHeader.vue'
 import HeaderButton from '@/components/HeaderButton.vue'
 import JobApplicationModal from '@/components/Modals/JobApplicationModal.vue'
 import { safeUrl } from '@/utils/safeUrl'
 import { openExternal } from '@/utils/openExternal'
+import { redirectToLogin } from '@/utils/login'
 import { serverTime } from '@/utils/dayjs'
+import { useLoadingAnnouncement } from '@/utils/a11y'
+import NotFound from '@/pages/NotFound.vue'
+import SkeletonLoader from '@/components/SkeletonLoader.vue'
 
 const user = inject('$user')
 const { brand } = sessionStore()
@@ -159,29 +188,38 @@ const props = defineProps({
 	},
 })
 
-const job = createResource({
-	url: 'lms.lms.api.get_job_details',
-	params: {
-		job: props.job,
-	},
-	cache: ['job', props.job],
-	auto: true,
+const job = useFrappeGetCall(
+	'lms.job.doctype.job_opportunity.job_opportunity.get_job_details',
+	{ job: props.job },
+	undefined,
+	{ persist: true }
+)
+const jobData = computed(() => job.data.value?.message)
+useFlowChanges({
+	doctypes: ['Job Opportunity'],
+	name: () => props.job,
+	reload: () => job.mutate(),
 })
 
-const jobApplication = createResource({
-	url: 'frappe.client.get_list',
-	makeParams() {
-		return {
-			doctype: 'LMS Job Application',
-			filters: {
-				job: job.data?.name,
-				user: user.data?.name,
-			},
-		}
-	},
-})
+// Asked once both the job and a signed-in user are known.
+const jobApplication = reactive(
+	useFrappeGetCall(
+		() =>
+			jobData.value?.name && user.data?.name
+				? 'lms.job.doctype.lms_job_application.lms_job_application.has_applied'
+				: null,
+		() => ({ job: jobData.value?.name })
+	)
+)
 
-const applicantCount = computed(() => job.data?.applicants || 0)
+const isPending = job.isLoading
+
+const loadingAnnouncement = useLoadingAnnouncement(
+	() => job.isValidating.value,
+	() => (jobData.value ? __('Job loaded') : '')
+)
+
+const applicantCount = computed(() => jobData.value?.applicants || 0)
 
 const breadcrumbs = computed(() => [
 	{
@@ -189,28 +227,13 @@ const breadcrumbs = computed(() => [
 		route: { name: 'Jobs' },
 	},
 	{
-		label: job.data?.job_title,
-		route: { name: 'JobDetail', params: { job: job.data?.name } },
+		label: jobData.value?.job_title,
+		route: { name: 'JobDetail', params: { job: jobData.value?.name } },
 	},
 ])
 
-const stopWatch = watch(
-	() => [job.data?.name, user.data?.name],
-	([jobName, userName]) => {
-		if (jobName && userName) {
-			jobApplication.submit()
-			nextTick(() => stopWatch())
-		}
-	},
-	{ immediate: true }
-)
-
 const openApplicationModal = () => {
 	showApplicationModal.value = true
-}
-
-const redirectToLogin = (job) => {
-	window.location.href = `/login?redirect-to=/job-openings/${job}`
 }
 
 // A company_website is a plain Data field, so it often arrives without a
@@ -221,13 +244,15 @@ const redirectToWebsite = (url) => {
 }
 
 const canManageJob = computed(() => {
-	if (!user.data?.name || !job.data) return false
-	return user.data.name === job.data.owner || user.data?.is_moderator
+	if (!user.data?.name || !jobData.value) return false
+	return (
+		user.data.name === jobData.value.owner || user.data?.can_manage_all_records
+	)
 })
 
 usePageMeta(() => {
 	return {
-		title: job.data?.job_title,
+		title: jobData.value?.job_title,
 		icon: brand.favicon,
 	}
 })

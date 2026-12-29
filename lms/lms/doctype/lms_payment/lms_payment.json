@@ -15,6 +15,7 @@
   "payment_for_document_type",
   "payment_for_document",
   "payment_received",
+  "reminder_sent",
   "payment_for_certificate",
   "member_consent",
   "payment_details_section",
@@ -91,8 +92,7 @@
    "fieldname": "address",
    "fieldtype": "Link",
    "label": "Address",
-   "options": "Address",
-   "reqd": 1
+   "options": "Address"
   },
   {
    "default": "0",
@@ -100,6 +100,15 @@
    "fieldtype": "Check",
    "in_standard_filter": 1,
    "label": "Payment Received"
+  },
+  {
+   "default": "0",
+   "fieldname": "reminder_sent",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Reminder Sent",
+   "no_copy": 1,
+   "read_only": 1
   },
   {
    "fetch_from": "user.full_name",
@@ -134,7 +143,8 @@
    "in_standard_filter": 1,
    "label": "Member",
    "options": "User",
-   "reqd": 1
+   "reqd": 1,
+   "search_index": 1
   },
   {
    "fieldname": "payment_for_document_type",
@@ -154,8 +164,7 @@
    "fieldname": "source",
    "fieldtype": "Link",
    "label": "Source",
-   "options": "LMS Source",
-   "reqd": 1
+   "options": "LMS Source"
   },
   {
    "default": "0",
@@ -203,7 +212,7 @@
    "link_fieldname": "payment"
   }
  ],
- "modified": "2026-07-28 12:30:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "LMS",
  "name": "LMS Payment",
@@ -224,7 +233,6 @@
   {
    "create": 1,
    "delete": 1,
-   "email": 1,
    "export": 1,
    "import": 1,
    "print": 1,

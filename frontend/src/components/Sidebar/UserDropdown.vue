@@ -18,25 +18,29 @@
 			</template>
 		</SidebarHeader>
 	</div>
-	<SettingsModal v-if="userResource.data?.is_moderator" />
+	<SettingsModal v-if="canOpenSettings()" />
 </template>
 
 <script setup>
+import { redirectToLogin } from '@/utils/login'
 import { sessionStore } from '@/stores/session'
-import { call, createResource, SidebarHeader, toast } from 'frappe-ui'
+import { dialog, SidebarHeader, toast } from 'frappe-ui'
+import { useFrappe, useFrappeGetCall } from '@/data'
 import { useRouter } from 'vue-router'
 import { convertToTitleCase } from '@/utils'
+import { canImportData } from '@/utils/dataImport'
 import { setThemePreference, themePreference } from '@/utils/theme'
 import { usersStore } from '@/stores/user'
 import { useSettings } from '@/stores/settings'
 import { h, computed } from 'vue'
-import { createDialog } from '@/utils/dialogs'
 import FrappeCloudIcon from '@/components/Icons/FrappeCloudIcon.vue'
 import LMSLogo from '@/components/Icons/LMSLogo.vue'
 import SettingsModal from '@/components/Settings/Settings.vue'
+import { canOpenSettings } from '@/components/Settings/settings'
 import { safeUrl } from '@/utils/safeUrl'
 import { openExternal } from '@/utils/openExternal'
 import { pushSettingsHash } from '@/composables/useSettingsHash'
+import { isV1CloudAdmin } from '@/composables/cloudSettings'
 
 const router = useRouter()
 const { logout, branding } = sessionStore()
@@ -44,12 +48,11 @@ let { userResource } = usersStore()
 const settingsStore = useSettings()
 let { isLoggedIn } = sessionStore()
 const frappeCloudBaseEndpoint = 'https://frappecloud.com'
-const $dialog = createDialog
 
 const appName = computed(() =>
 	branding.data?.app_name && branding.data.app_name != 'Frappe'
 		? branding.data.app_name
-		: 'Learning'
+		: __('Learning')
 )
 
 // SidebarHeader passes no slots through to its Dropdown, so the check that
@@ -69,13 +72,17 @@ function isSystemUser() {
 	return cookies.get('system_user') === 'yes'
 }
 
-// Only system users see the Apps menu, and with `block_endpoints` on a website
-// user gets a 403 from this endpoint, so don't fetch it for them at all.
-const apps = createResource({
-	url: 'frappe.apps.get_apps',
-	cache: 'apps',
-	auto: isSystemUser(),
-	transform: (data) => [deskApp(), ...siblingApps(data)],
+// Website users get a 403 from this endpoint, so don't fetch it for them at all.
+const appsCall = useFrappeGetCall(
+	isSystemUser() ? 'frappe.apps.get_apps' : null,
+	undefined,
+	undefined,
+	{ persist: true },
+	'POST'
+)
+const apps = computed(() => {
+	const data = appsCall.data.value?.message
+	return data ? [deskApp(), ...siblingApps(data)] : null
 })
 
 function deskApp() {
@@ -99,7 +106,7 @@ function siblingApps(data) {
 }
 
 const appMenuItems = computed(() => {
-	return (apps.data || []).map((app) => ({
+	return (apps.value || []).map((app) => ({
 		label: app.title,
 		onClick: () => {
 			window.location.href = app.route
@@ -125,7 +132,7 @@ const userDropdownOptions = computed(() => {
 			options: [
 				{
 					icon: 'lucide-user',
-					label: 'My Profile',
+					label: __('My Profile'),
 					onClick: () => {
 						router.push(`/user/${userResource.data?.username}`)
 					},
@@ -168,13 +175,11 @@ const userDropdownOptions = computed(() => {
 				},
 				{
 					icon: 'lucide-settings',
-					label: 'Settings',
+					label: __('Settings'),
 					onClick: () => {
 						pushSettingsHash(router)
 					},
-					condition: () => {
-						return userResource.data?.is_moderator
-					},
+					condition: canOpenSettings,
 				},
 				{
 					icon: 'lucide-wrench',
@@ -188,28 +193,26 @@ const userDropdownOptions = computed(() => {
 							},
 						},
 					],
-					condition: () => {
-						return userResource.data?.is_moderator
-					},
+					condition: () => canImportData(userResource),
 				},
 				{
-					label: 'Clear Demo Data',
+					label: __('Clear Demo Data'),
 					icon: 'lucide-trash-2',
 					onClick: () => {
 						clearDemoDataConfirmation()
 					},
 					condition: () => {
 						return (
-							userResource.data?.is_moderator &&
+							userResource.data?.can_manage_learning &&
 							settingsStore.settings.data?.demo_data_present
 						)
 					},
 				},
 				{
 					icon: FrappeCloudIcon,
-					label: 'Login to Frappe Cloud',
+					label: __('Login to Frappe Cloud'),
 					onClick: () => {
-						$dialog({
+						dialog.confirm({
 							title: __('Login to Frappe Cloud?'),
 							message: __(
 								'Are you sure you want to login to your Frappe Cloud dashboard?'
@@ -226,18 +229,13 @@ const userDropdownOptions = computed(() => {
 							],
 						})
 					},
-					condition: () => {
-						return (
-							userResource.data?.is_system_manager &&
-							userResource.data?.is_fc_site
-						)
-					},
+					condition: isV1CloudAdmin,
 				},
 				{
 					icon: 'lucide-log-out',
-					label: 'Log out',
+					label: __('Log out'),
 					onClick: () => {
-						logout.submit().then(() => {
+						logout().then(() => {
 							isLoggedIn = false
 						})
 					},
@@ -247,10 +245,8 @@ const userDropdownOptions = computed(() => {
 				},
 				{
 					icon: 'lucide-log-in',
-					label: 'Log in',
-					onClick: () => {
-						window.location.href = '/login'
-					},
+					label: __('Log in'),
+					onClick: () => redirectToLogin(),
 					condition: () => {
 						return !isLoggedIn
 					},
@@ -266,7 +262,7 @@ const loginToFrappeCloud = () => {
 }
 
 const clearDemoDataConfirmation = () => {
-	$dialog({
+	dialog.confirm({
 		title: __('Confirm clearing demo data?'),
 		message: __(
 			'Are you sure you want to clear the demo data? This would delete the course "A guide  to Frappe Learning" along with all its associated data. This action cannot be undone.'
@@ -277,23 +273,24 @@ const clearDemoDataConfirmation = () => {
 				theme: 'red',
 				variant: 'solid',
 				onClick({ close }) {
-					clearDemoData()
-					close()
+					return clearDemoData(close)
 				},
 			},
 		],
 	})
 }
 
-const clearDemoData = () => {
-	call('lms.lms.api.clear_demo_data')
+const { call } = useFrappe()
+const clearDemoData = (close) =>
+	call
+		.post('lms.lms.onboarding.clear_demo_data')
 		.then(() => {
 			window.location.href = '/lms'
 			toast.success(__('Demo data cleared successfully'))
 		})
 		.catch((error) => {
+			close()
 			toast.error(__(error.message || 'Error clearing demo data'))
 			console.error('Error clearing demo data:', error)
 		})
-}
 </script>

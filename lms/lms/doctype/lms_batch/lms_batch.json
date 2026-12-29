@@ -9,37 +9,43 @@
  "engine": "InnoDB",
  "field_order": [
   "section_break_earo",
-  "published",
   "title",
+  "category",
+  "column_break_4",
   "start_date",
   "end_date",
-  "column_break_4",
-  "allow_self_enrollment",
+  "column_break_schedule",
   "start_time",
   "end_time",
   "timezone",
-  "section_break_wuxt",
-  "seat_count",
-  "column_break_uamg",
-  "category",
   "section_break_cssv",
-  "evaluation",
-  "evaluation_end_date",
+  "published",
+  "seat_count",
+  "column_break_enrollment",
+  "allow_self_enrollment",
+  "allow_late_enrollment",
+  "last_enrollment_date",
   "column_break_wfkz",
   "certification",
+  "evaluation",
+  "evaluation_end_date",
+  "max_evaluations",
+  "people_section",
+  "people",
+  "instructors",
   "section_break_6",
   "description",
-  "instructors",
   "column_break_hlqw",
   "batch_details",
   "section_break_rgfj",
   "medium",
   "confirmation_email_template",
   "column_break_flwy",
+  "notification_sent",
+  "start_reminder_sent",
   "conferencing_provider",
   "zoom_account",
   "google_meet_account",
-  "notification_sent",
   "section_break_jedp",
   "video_link",
   "column_break_kpct",
@@ -64,7 +70,8 @@
   "column_break_iens",
   "amount",
   "currency",
-  "amount_usd",
+  "enable_country_prices",
+  "prices",
   "customisations_tab",
   "section_break_ubxi",
   "custom_component",
@@ -72,6 +79,14 @@
   "custom_script"
  ],
  "fields": [
+  {
+   "fieldname": "column_break_schedule",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "column_break_enrollment",
+   "fieldtype": "Column Break"
+  },
   {
    "fieldname": "title",
    "fieldtype": "Data",
@@ -302,16 +317,32 @@
   },
   {
    "depends_on": "evaluation",
+   "description": "How many evaluations a learner can book for each course in this batch. Cancelled ones do not count. 0 for no limit.",
+   "fieldname": "max_evaluations",
+   "fieldtype": "Int",
+   "label": "Maximum Evaluations",
+   "non_negative": 1
+  },
+  {
+   "depends_on": "evaluation",
    "fieldname": "evaluation_end_date",
    "fieldtype": "Date",
    "label": "Evaluation End Date"
   },
   {
+   "default": "0",
    "depends_on": "paid_batch",
-   "description": "If you set an amount here, then the USD equivalent setting will not get applied.",
-   "fieldname": "amount_usd",
-   "fieldtype": "Currency",
-   "label": "Amount (USD)"
+   "description": "Learners billed in a country with a price below pay that price.",
+   "fieldname": "enable_country_prices",
+   "fieldtype": "Check",
+   "label": "Subsidized Pricing"
+  },
+  {
+   "depends_on": "enable_country_prices",
+   "fieldname": "prices",
+   "fieldtype": "Table",
+   "label": "Country Prices",
+   "options": "LMS Price"
   },
   {
    "default": "0",
@@ -328,9 +359,10 @@
   {
    "fieldname": "instructors",
    "fieldtype": "Table MultiSelect",
+   "hidden": 1,
    "label": "Instructors",
    "options": "Course Instructor",
-   "reqd": 1
+   "permlevel": 2
   },
   {
    "fieldname": "section_break_khcn",
@@ -360,7 +392,7 @@
   {
    "fieldname": "section_break_cssv",
    "fieldtype": "Section Break",
-   "label": "Certification"
+   "label": "Batch Settings"
   },
   {
    "fieldname": "conferencing_provider",
@@ -395,6 +427,15 @@
    "read_only": 1
   },
   {
+   "default": "0",
+   "fieldname": "start_reminder_sent",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Start Reminder Sent",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "section_break_jedp",
    "fieldtype": "Section Break"
   },
@@ -409,12 +450,29 @@
    "label": "Evaluation"
   },
   {
-   "fieldname": "section_break_wuxt",
-   "fieldtype": "Section Break"
+   "default": "0",
+   "fieldname": "allow_late_enrollment",
+   "fieldtype": "Check",
+   "label": "Allow Enrolment After Start"
   },
   {
-   "fieldname": "column_break_uamg",
-   "fieldtype": "Column Break"
+   "depends_on": "allow_late_enrollment",
+   "description": "The last day, in the site's timezone, a learner can enroll.",
+   "fieldname": "last_enrollment_date",
+   "fieldtype": "Date",
+   "label": "Last Enrolment Date",
+   "mandatory_depends_on": "allow_late_enrollment"
+  },
+  {
+   "description": "Editors edit the batch. Graders evaluate and grade; learners are booked with the first Grader first. Live class conductors run its live classes.",
+   "fieldname": "people",
+   "fieldtype": "Table",
+   "label": "People",
+   "options": "LMS Role Assignment"
+  },
+  {
+   "fieldname": "people_section",
+   "fieldtype": "Section Break"
   }
  ],
  "grid_page_length": 50,
@@ -437,7 +495,7 @@
    "link_fieldname": "payment_for_document"
   }
  ],
- "modified": "2026-10-01 00:00:00.000000",
+ "modified": "2026-12-12 09:00:00.000000",
  "modified_by": "sayali@frappe.io",
  "module": "LMS",
  "name": "LMS Batch",
@@ -458,7 +516,6 @@
   {
    "create": 1,
    "delete": 1,
-   "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
@@ -468,30 +525,31 @@
    "write": 1
   },
   {
+   "read": 1,
+   "role": "LMS Evaluator"
+  },
+  {
    "create": 1,
    "delete": 1,
-   "email": 1,
    "export": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Batch Evaluator",
+   "role": "LMS Instructor",
    "share": 1,
    "write": 1
   },
   {
-   "email": 1,
-   "export": 1,
-   "print": 1,
+   "permlevel": 2,
    "read": 1,
-   "report": 1,
-   "role": "Course Creator",
-   "share": 1,
+   "role": "System Manager",
    "write": 1
   },
   {
+   "permlevel": 2,
    "read": 1,
-   "role": "LMS Student"
+   "role": "Moderator",
+   "write": 1
   }
  ],
  "row_format": "Dynamic",

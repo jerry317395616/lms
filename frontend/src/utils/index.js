@@ -1,7 +1,13 @@
-import { call, toast } from 'frappe-ui'
+import { toast } from 'frappe-ui'
+import { useFrappe } from '@/data'
+import { audioUploadExtensions } from '@/utils/audio'
+import { markRaw } from 'vue'
+import FlowIcon from '@/components/Icons/FlowIcon.vue'
 import { ASSESSMENT_BLOCK_SELECTOR } from '@/utils/blockMount'
 import { Quiz } from '@/utils/quiz'
+import { AI_BLOCK_KINDS, aiLessonTool } from '@/utils/aiLessonBlock'
 import { Program } from '@/utils/program'
+import { RUNS_PAUSED } from '@/pages/ProgrammingExercises/exerciseRunFlow'
 import { Assignment } from '@/utils/assignment'
 import { Upload } from '@/utils/upload'
 import { Markdown } from '@/utils/markdownParser'
@@ -14,22 +20,24 @@ import { UnknownBlock } from '@/utils/unknownBlock'
 import Paragraph from '@editorjs/paragraph'
 import { CodeBox } from '@/utils/code'
 import NestedList from '@editorjs/nested-list'
-import InlineCode from '@editorjs/inline-code'
+import { InlineCode } from '@/utils/inline/InlineCode'
 import { Bold } from '@/utils/inline/Bold'
 import { Underline } from '@/utils/inline/Underline'
 import { Strikethrough } from '@/utils/inline/Strikethrough'
+import { Subscript, Superscript } from '@/utils/inline/ScriptFormat'
 import { AlignLeft, AlignCenter, AlignRight } from '@/utils/inline/TextAlign'
 import {
 	clipboardTunes,
 	clipboardTuneNames,
 } from '@/utils/blockTunes/clipboardTunes'
 import dayjs from '@/utils/dayjs'
-import Embed from '@editorjs/embed'
-import SimpleImage from '@editorjs/simple-image'
+import { SafeEmbed } from '@/utils/safeEmbed'
+import LessonImage from '@/utils/lessonImage'
 import Table from '@editorjs/table'
 import DOMPurify from 'dompurify'
 import { decodeEntities } from './inertHtml'
 import { escapeHTML } from '@/utils/format'
+import { embedServices } from '@/utils/embeds/providers'
 
 const readOnlyMode = window.read_only_mode
 
@@ -48,18 +56,7 @@ export function formatTime(timeString) {
 	if (!timeString) return ''
 	const [hour, minute] = timeString.split(':').map(Number)
 	const dummyDate = new Date(0, 0, 0, hour, minute)
-	const formattedTime = new Intl.DateTimeFormat('en-US', {
-		hour: 'numeric',
-		minute: 'numeric',
-		hour12: true,
-	}).format(dummyDate)
-	return formattedTime
-}
-
-export function formatNumber(number) {
-	return number.toLocaleString('en-IN', {
-		maximumFractionDigits: 0,
-	})
+	return dayjs(dummyDate).format('LT')
 }
 
 export function formatNumberIntoCurrency(number, currency) {
@@ -111,41 +108,33 @@ export function getFileSize(file_size) {
 	return value
 }
 
-export function getImgDimensions(imgSrc) {
-	return new Promise((resolve) => {
-		let img = new Image()
-		img.onload = function () {
-			let { width, height } = img
-			resolve({ width, height, ratio: width / height })
-		}
-		img.src = imgSrc
-	})
-}
-
-// Visual order of the inline toolbar (automad layout). References registered
-// inline-tool names: EditorJS built-ins (bold/italic/link) + our custom tools.
 const INLINE_TOOLBAR_ORDER = [
 	'alignLeft',
 	'alignCenter',
 	'alignRight',
 	'bold',
 	'italic',
-	'link',
-	'inlineCode',
 	'underline',
 	'strikeThrough',
+	'superscript',
+	'subscript',
+	'link',
+	'inlineCode',
 ]
-
-// The embed tool parses these html strings, so a translated title is escaped
-// before it goes inside an attribute.
-const frameTitle = (label) => `title="${escapeHTML(label)}"`
 
 export function getEditorTools(
 	isInstructorEditor = false,
 	uploadContext = {},
-	{ studentView = false } = {}
+	{ studentView = false, lesson = null, course = null, stepLabel = null } = {}
 ) {
+	const aiBlock = (kind) => ({
+		class: aiLessonTool(kind),
+		config: { lesson, course, stepLabel },
+	})
 	return {
+		...Object.fromEntries(
+			AI_BLOCK_KINDS.map((kind) => [kind, aiBlock(kind)])
+		),
 		header: {
 			class: Heading,
 			// Without this key EditorJS leaves tool.inlineTools empty, so the
@@ -154,7 +143,7 @@ export function getEditorTools(
 			// sanitizer then strips). Headings take the same toolbar as text.
 			inlineToolbar: INLINE_TOOLBAR_ORDER,
 			config: {
-				placeholder: 'Header',
+				placeholder: __('Header'),
 			},
 		},
 		list: {
@@ -185,12 +174,14 @@ export function getEditorTools(
 		program: {
 			class: Program,
 			config: { studentView },
+			// Exercises already in a lesson still show; none can be added.
+			...(RUNS_PAUSED ? { toolbox: false } : {}),
 		},
 		markdown: {
 			class: Markdown,
 			inlineToolbar: INLINE_TOOLBAR_ORDER,
 		},
-		image: SimpleImage,
+		image: LessonImage,
 		stub: {
 			class: UnknownBlock,
 		},
@@ -216,8 +207,16 @@ export function getEditorTools(
 		bold: {
 			class: Bold,
 		},
-		underline: Underline,
-		strikeThrough: Strikethrough,
+		underline: {
+			class: Underline,
+			shortcut: 'CMD+U',
+		},
+		strikeThrough: {
+			class: Strikethrough,
+			shortcut: 'CMD+SHIFT+X',
+		},
+		superscript: Superscript,
+		subscript: Subscript,
 		alignLeft: AlignLeft,
 		alignCenter: AlignCenter,
 		alignRight: AlignRight,
@@ -225,109 +224,10 @@ export function getEditorTools(
 		cutBlock: clipboardTunes.cutBlock,
 		pasteBlock: clipboardTunes.pasteBlock,
 		embed: {
-			class: Embed,
+			class: SafeEmbed,
 			inlineToolbar: false,
 			config: {
-				services: {
-					youtube: {
-						regex: /^(?:https?:\/\/)?(?:www\.)?(?:(?:youtu\.be\/)|(?:youtube\.com)\/(?:v\/|u\/\w\/|embed\/|watch))(?:(?:\?v=)?([^#&?=]*))?((?:[?&]\w*=\w*)*)$/,
-						embedUrl: '<%= remote_id %>',
-						/* 'https://www.youtube.com/embed/<%= remote_id %>?origin=https://plyr.io&amp;iv_load_policy=3&amp;modestbranding=1&amp;playsinline=1&amp;showinfo=0&amp;rel=0&amp;enablejsapi=1' */
-						html: `<div class="video-player" data-plyr-provider="youtube"></div>`,
-						id: ([id]) => id,
-					},
-					vimeo: {
-						regex: /^(?:http[s]?:\/\/)?(?:www\.)?vimeo\.com\/(\d+)(?:\/([a-zA-Z0-9]+))?(?:\?[^\s]*)?$/,
-						embedUrl:
-							'https://player.vimeo.com/video/<%= remote_id %>',
-						html: `<div class="video-player" data-plyr-provider="vimeo"></div>`,
-						id: ([id, hash]) => (hash ? `${id}?h=${hash}` : id),
-					},
-					cloudflareStream: {
-						regex: /^https:\/\/customer-[a-z0-9]+\.cloudflarestream\.com\/([a-f0-9]{32})\/watch$/,
-						embedUrl:
-							'https://iframe.videodelivery.net/<%= remote_id %>',
-						html: `<iframe ${frameTitle(
-							__('Cloudflare Stream embed')
-						)} style="width:100%; height: ${
-							window.innerWidth < 640 ? '15rem' : '30rem'
-						};" frameborder="0" allowfullscreen></iframe>`,
-					},
-					bunnyStream: {
-						regex: /^https:\/\/(?:iframe\.mediadelivery\.net|video\.bunnycdn\.com|player\.mediadelivery\.net)\/play\/([a-zA-Z0-9]+\/[a-zA-Z0-9-]+)$/,
-						embedUrl:
-							'https://player.mediadelivery.net/embed/<%= remote_id %>',
-						html: `<iframe ${frameTitle(
-							__('Bunny Stream embed')
-						)} style="width:100%; height: ${
-							window.innerWidth < 640 ? '15rem' : '30rem'
-						};" frameborder="0" allowfullscreen></iframe>`,
-					},
-					codepen: true,
-					aparat: {
-						regex: /^(?:http[s]?:\/\/)?(?:www.)?aparat\.com\/v\/([^\/\?\&]+)\/?$/,
-						embedUrl:
-							'https://www.aparat.com/video/video/embed/videohash/<%= remote_id %>/vt/frame',
-						html: `<iframe ${frameTitle(
-							__('Aparat embed')
-						)} style="margin: 0 auto; width: 100%; height: ${
-							window.innerWidth < 640 ? '15rem' : '30rem'
-						};" frameborder="0" scrolling="no" allowtransparency="true"></iframe>`,
-					},
-					github: true,
-					slides: {
-						regex: /^https:\/\/docs\.google\.com\/presentation\/d\/([A-Za-z0-9_-]+)\/pub$/,
-						embedUrl:
-							'https://docs.google.com/presentation/d/<%= remote_id %>/embed',
-						html: `<iframe ${frameTitle(
-							__('Google Slides embed')
-						)} style='width: 100%; height: ${
-							window.innerWidth < 640 ? '15rem' : '30rem'
-						}; border: 1px solid var(--outline-gray-2); border-radius: 12px; margin: 1rem 0' frameborder='0' allowfullscreen='true'></iframe>`,
-					},
-					drive: {
-						regex: /^https:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)\/view(\?.+)?$/,
-						embedUrl:
-							'https://drive.google.com/file/d/<%= remote_id %>/preview',
-						html: `<iframe ${frameTitle(
-							__('Google Drive embed')
-						)} style='width: 100%; height: ${
-							window.innerWidth < 640 ? '15rem' : '30rem'
-						}; border: 1px solid var(--outline-gray-2); border-radius: 12px;' frameborder='0' allowfullscreen='true'></iframe>`,
-					},
-					docsPublic: {
-						regex: /^https:\/\/docs\.google\.com\/document\/d\/([A-Za-z0-9_-]+)\/edit(\?.+)?$/,
-						embedUrl:
-							'https://docs.google.com/document/d/<%= remote_id %>/preview',
-						html: `<iframe ${frameTitle(
-							__('Google Docs embed')
-						)} style='width: 100%; height: 40rem; border: 1px solid var(--outline-gray-2); border-radius: 12px;' frameborder='0' allowfullscreen='true'></iframe>`,
-					},
-					sheetsPublic: {
-						regex: /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)\/edit(\?.+)?$/,
-						embedUrl:
-							'https://docs.google.com/spreadsheets/d/<%= remote_id %>/preview',
-						html: `<iframe ${frameTitle(
-							__('Google Sheets embed')
-						)} style='width: 100%; height: 40rem; border: 1px solid var(--outline-gray-2); border-radius: 12px;' frameborder='0' allowfullscreen='true'></iframe>`,
-					},
-					slidesPublic: {
-						regex: /^https:\/\/docs\.google\.com\/presentation\/d\/([A-Za-z0-9_-]+)\/edit(\?.+)?$/,
-						embedUrl:
-							'https://docs.google.com/presentation/d/<%= remote_id %>/embed',
-						html: `<iframe ${frameTitle(
-							__('Google Slides embed')
-						)} style='width: 100%; height: 30rem; border: 1px solid var(--outline-gray-2); border-radius: 12px; margin: 1rem 0;' frameborder='0' allowfullscreen='true'></iframe>`,
-					},
-					codesandbox: {
-						regex: /^https:\/\/codesandbox\.io\/(?:(?:p\/(?:sandbox|devbox)\/)|(?:embed\/)|(?:s\/))?([A-Za-z0-9_-]+)(?:[\/\?].*)?$/,
-						embedUrl:
-							'https://codesandbox.io/embed/<%= remote_id %>?view=editor+%2B+preview&module=%2Findex.html',
-						html: `<iframe ${frameTitle(
-							__('CodeSandbox embed')
-						)} style='width: 100%; height: 500px; border: 0; border-radius: 4px; overflow: hidden;' sandbox='allow-modals allow-forms allow-popups allow-scripts allow-same-origin' frameborder='0' allowfullscreen='true'></iframe>`,
-					},
-				},
+				services: embedServices(),
 			},
 		},
 	}
@@ -546,6 +446,15 @@ const getSidebarItems = (forMobile = false) => {
 						return !forMobile && userResource?.data
 					},
 				},
+				{
+					label: 'Flow',
+					icon: markRaw(FlowIcon),
+					action: 'flow',
+					shortcut: 'Mod+I',
+					condition: () => {
+						return userResource?.data?.can_use_flow
+					},
+				},
 			],
 		},
 		{
@@ -598,13 +507,15 @@ const getSidebarItems = (forMobile = false) => {
 				{
 					label: 'Contact Us',
 					icon: settings.data?.contact_us_url ? 'Headset' : 'Mail',
-					to: settings.data?.contact_us_url
-						? settings.data?.contact_us_url
-						: settings.data?.contact_us_email,
+					// The address stays on the server; the form posts to send_contact_us_email.
+					to: settings.data?.contact_us_url,
+					action: settings.data?.contact_us_url
+						? undefined
+						: 'contactForm',
 					condition: () => {
 						return (
 							(!forMobile &&
-								settings?.data?.contact_us_email &&
+								settings?.data?.has_contact_email &&
 								userResource?.data) ||
 							settings?.data?.contact_us_url
 						)
@@ -621,7 +532,7 @@ const getSidebarItems = (forMobile = false) => {
 					icon: 'CircleHelp',
 					to: 'Quizzes',
 					condition: () => {
-						return !forMobile && isAdmin()
+						return !forMobile && canReviewAssessments()
 					},
 					activeFor: [
 						'Quizzes',
@@ -638,7 +549,7 @@ const getSidebarItems = (forMobile = false) => {
 					icon: 'Pencil',
 					to: 'Assignments',
 					condition: () => {
-						return !forMobile && isAdmin()
+						return !forMobile && canReviewAssessments()
 					},
 					activeFor: [
 						'Assignments',
@@ -651,7 +562,7 @@ const getSidebarItems = (forMobile = false) => {
 					icon: 'Code',
 					to: 'ProgrammingExercises',
 					condition: () => {
-						return !forMobile && isAdmin()
+						return !forMobile && canReviewAssessments()
 					},
 					activeFor: [
 						'ProgrammingExercises',
@@ -664,23 +575,12 @@ const getSidebarItems = (forMobile = false) => {
 	]
 }
 
-const isAdmin = () => {
-	const { userResource } = usersStore()
-	return (
-		userResource?.data?.is_instructor ||
-		userResource?.data?.is_moderator ||
-		userResource.data?.is_evaluator
-	)
-}
-
 const checkIfCanAddProgram = (forMobile = false) => {
 	const { userResource } = usersStore()
 	const { programs } = useSettings()
 	if (!userResource.data) return false
 	if (forMobile) return false
-	if (userResource?.data?.is_moderator || userResource?.data?.is_instructor) {
-		return true
-	}
+	if (userResource.data.can_create_program) return true
 	return (
 		programs.data?.enrolled.length > 0 ||
 		programs.data?.published.length > 0
@@ -700,22 +600,6 @@ export function getFormattedDateRange(
 	)}`
 }
 
-export function getLineStartPosition(string, position) {
-	const charLength = 1
-	let char = ''
-
-	while (char !== '\n' && position > 0) {
-		position = position - charLength
-		char = string.substr(position, charLength)
-	}
-
-	if (char === '\n') {
-		position += 1
-	}
-
-	return position
-}
-
 export function singularize(word) {
 	const endings = {
 		ves: 'fe',
@@ -731,6 +615,8 @@ export function singularize(word) {
 		(r) => endings[r]
 	)
 }
+
+export const assignmentVideoExtensions = ['mp4', 'mov']
 
 export const validateFile = async (
 	file,
@@ -752,6 +638,24 @@ export const validateFile = async (
 		)
 	} else if (fileType == 'zip' && extension != 'zip') {
 		return error(__('Only ZIP files are allowed.'))
+	} else if (
+		fileType == 'audio' &&
+		!audioUploadExtensions.includes(extension)
+	) {
+		return error(
+			__('Upload an audio file: {0}.').format(
+				audioUploadExtensions.join(', ')
+			)
+		)
+	} else if (
+		fileType === 'assignment-video' &&
+		!assignmentVideoExtensions.includes(extension)
+	) {
+		return error(
+			__('Upload a video file: {0}.').format(
+				assignmentVideoExtensions.join(', ')
+			)
+		)
 	} else if (
 		['image', 'video'].includes(fileType) &&
 		!file.type.startsWith(`${fileType}/`)
@@ -849,27 +753,41 @@ export { sanitizeRichHTML } from './sanitizeRichHTML'
 
 export const canCreateCourse = () => {
 	const { userResource } = usersStore()
-	return (
-		!readOnlyMode &&
-		(userResource.data?.is_instructor || userResource.data?.is_moderator)
-	)
+	return !readOnlyMode && Boolean(userResource.data?.can_create_course)
 }
+
+const canReviewAssessments = () =>
+	Boolean(usersStore().userResource.data?.can_review_assessments)
 
 // Plyr setup lives in ./plyr (a lean module that only pulls in Plyr + the
 // settings store) so it stays importable/testable without index.js's heavy
 // EditorJS/frappe-ui import chain. Re-exported here for existing callers.
 export { enablePlyr } from './plyr'
 
+// Enter and the Create button both reach this; a second call for the same name
+// while the first is in flight shares it instead of inserting a duplicate.
+const creatingCategories = new Map()
+
 export const createLMSCategory = (name) => {
-	return call('frappe.client.insert', {
-		doc: {
-			doctype: 'LMS Category',
-			category: name,
-		},
-	})
-		.then((data) => {
+	if (creatingCategories.has(name)) return creatingCategories.get(name)
+	const creating = insertCategory(name).finally(() =>
+		creatingCategories.delete(name)
+	)
+	creatingCategories.set(name, creating)
+	return creating
+}
+
+const insertCategory = (name) => {
+	return useFrappe()
+		.call.post('frappe.client.insert', {
+			doc: {
+				doctype: 'LMS Category',
+				category: name,
+			},
+		})
+		.then(({ message }) => {
 			toast.success(__('Category created successfully'))
-			return data.name
+			return message.name
 		})
 		.catch((err) => {
 			toast.error(
@@ -886,7 +804,7 @@ export const createLMSCategory = (name) => {
 // Takes the tab's slug, not its label, since renaming a label must not break
 // callers. Returns whether Settings actually opened, so a caller that closes
 // itself separately can stay put when it did not.
-export const openSettings = (slug, close = null) => {
+export const openSettings = (slug, close = null, field = null) => {
 	const settingsStore = useSettings()
 	if (!settingsStore.isSettingsMounted) {
 		toast.error(__('Settings is only available on a larger screen.'))
@@ -895,6 +813,7 @@ export const openSettings = (slug, close = null) => {
 	if (close) {
 		close()
 	}
+	settingsStore.focusField = field
 	pushSettingsHash(router, slug)
 	return true
 }
@@ -927,34 +846,37 @@ export const cleanError = (message) => {
 }
 
 export const getMetaInfo = (type, route, meta) => {
-	call('lms.lms.api.get_meta_info', {
-		type: type,
-		route: route,
-	}).then((data) => {
-		if (data.length) {
-			data.forEach((row) => {
-				if (row.key == 'description') {
-					meta.description = row.value
-				} else if (row.key == 'keywords') {
-					meta.keywords = row.value
-				}
-			})
-		}
-	})
+	return useFrappe()
+		.call.get('lms.lms.page_meta.get_meta_info', { type, route })
+		.then(({ message: data }) => {
+			if (data.length) {
+				data.forEach((row) => {
+					if (row.key == 'description') {
+						meta.description = row.value
+					} else if (row.key == 'keywords') {
+						meta.keywords = row.value
+					}
+				})
+			}
+		})
 }
 
 export const updateMetaInfo = (type, route, meta) => {
-	call('lms.lms.api.update_meta_info', {
-		meta_type: type,
-		route: route,
-		meta_tags: [
-			{ key: 'description', value: meta.description },
-			{ key: 'keywords', value: meta.keywords },
-		],
-	}).catch((error) => {
-		toast.error(__('Failed to update meta tags {0}').format(error))
-		console.error(error)
-	})
+	return useFrappe()
+		.call.post('lms.lms.page_meta.update_meta_info', {
+			meta_type: type,
+			route: route,
+			meta_tags: [
+				{ key: 'description', value: meta.description },
+				{ key: 'keywords', value: meta.keywords },
+			],
+		})
+		.catch((error) => {
+			toast.error(
+				__('Failed to update meta tags {0}').format(error.message)
+			)
+			console.error(error)
+		})
 }
 
 const getRootNode = (selector = '#editor') => {

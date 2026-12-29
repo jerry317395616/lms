@@ -3,12 +3,20 @@
 		<h2 class="mb-3 text-lg-semibold text-ink-gray-9">
 			{{ __('Certificates') }}
 		</h2>
+		<span class="sr-only" role="status">{{ loadingAnnouncement }}</span>
+		<CardGridSkeleton
+			v-if="isPending"
+			image
+			:lines="1"
+			footer
+			columns="@2xl:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-4"
+		/>
 		<div
-			v-if="certificates.data?.length"
-			class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+			v-else-if="rows?.length"
+			class="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-4"
 		>
 			<a
-				v-for="certificate in certificates.data"
+				v-for="certificate in rows"
 				:key="certificate.name"
 				:href="certificateUrl(certificate)"
 				v-external
@@ -24,13 +32,15 @@
 			</a>
 		</div>
 		<div v-else class="text-sm italic text-ink-gray-6">
-			{{ __('You have not received any certificates yet.') }}
+			{{ __('No certificates yet.') }}
 		</div>
 	</div>
 </template>
 <script setup>
-import { createResource } from 'frappe-ui'
-import { inject, onMounted } from 'vue'
+import { computed, inject, reactive } from 'vue'
+import { useFrappeGetCall } from '@/data'
+import CardGridSkeleton from '@/components/Skeletons/CardGridSkeleton.vue'
+import { useLoadingAnnouncement } from '@/utils/a11y'
 
 const dayjs = inject('$dayjs')
 const props = defineProps({
@@ -40,22 +50,26 @@ const props = defineProps({
 	},
 })
 
-onMounted(() => {
-	if (props.profile.data?.username) {
-		certificates.reload()
-	}
-})
-
-const certificates = createResource({
-	url: 'lms.lms.api.get_user_certificates',
-	params: {
-		username: props.profile.data?.username,
-	},
-	cache: ['certificates', props.profile.data?.username],
-})
+const username = props.profile.data?.username
+const certificates = reactive(
+	useFrappeGetCall(
+		username ? 'lms.lms.profile.get_user_certificates' : null,
+		{ username },
+		undefined,
+		{ persist: true }
+	)
+)
+const rows = computed(() => certificates.data?.message)
 
 const certificateUrl = (certificate) =>
 	`/api/method/frappe.utils.print_format.download_pdf?doctype=LMS+Certificate&name=${
 		certificate.name
 	}&format=${encodeURIComponent(certificate.template)}&no_letterhead=1`
+
+const isPending = computed(() => !rows.value && !certificates.error)
+
+const loadingAnnouncement = useLoadingAnnouncement(
+	() => isPending.value,
+	() => (rows.value ? __('Certificates loaded') : '')
+)
 </script>
